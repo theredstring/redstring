@@ -134,7 +134,8 @@ function WebGrid({ prototype, onChoose }) {
 export default function ThingGroupPrompt({ plusSign, setPlusSign, handleNodeSelection, leftPanelExpanded, rightPanelExpanded }) {
   const prompt = useThingGroupPromptStore(s => s.prompt);
   const prototype = useGraphStore(s => (prompt?.step === 'web' ? s.nodePrototypes.get(prompt.prototypeId) : null));
-  const graphs = useGraphStore(s => s.graphs);
+  // Only while open: this host stays mounted, and every graph write would render it.
+  const graphs = useGraphStore(s => (prompt ? s.graphs : null));
 
   // The plus sign it was opened from went (undone, cleared): so does the prompt.
   useEffect(() => { if (prompt && !plusSign) closeThingGroupPrompt(); }, [prompt, plusSign]);
