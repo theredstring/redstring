@@ -80,7 +80,48 @@ function PanelResizers({ controlRef }) {
 
   const MIN_WIDTH = PANEL_OVERLAY_MIN_WIDTH;
 
-  const beginDrag = (side, clientX) => {
+  // Who owns the drag in progress: { side, startX, mouse } for a mouse,
+  // { side, startX, pointerId, pointerType, touchId } for a finger or pen, or
+  // { side, gamepad } for a controller. Every move and release is checked
+  // against it, because the window listeners hear every finger on the screen: a
+  // second finger's pointermove used to drive the bar (it jumped to that finger)
+  // and its lift used to end the drag the first finger was still holding.
+  const dragOwnerRef = useRef(null);
+
+  const hasTouch = (list, id) => {
+    if (!list) return false;
+    for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return true;
+    return false;
+  };
+  const touchX = (list, id) => {
+    if (!list) return null;
+    for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i].clientX;
+    return null;
+  };
+
+  /**
+   * @param {'left'|'right'} side
+   * @param {number} clientX
+   * @param {{ mouse?: true, pointerId?: number, pointerType?: string, touchId?: number }} claim
+   *   the input grabbing the bar
+   */
+  const beginDrag = (side, clientX, claim) => {
+    const owner = dragOwnerRef.current;
+    if (owner) {
+      // One finger press arrives twice, as pointerdown and as touchstart (in
+      // either order). The second is the same finger when it lands where the
+      // first did on the same bar: add its id so both event streams follow it.
+      const sameSpot = owner.side === side && !owner.gamepad && Math.abs(clientX - owner.startX) < 2;
+      if (sameSpot && claim.touchId != null && owner.touchId == null && owner.pointerType === 'touch') {
+        owner.touchId = claim.touchId;
+      } else if (sameSpot && claim.pointerId != null && owner.pointerId == null && owner.touchId != null && claim.pointerType === 'touch') {
+        owner.pointerId = claim.pointerId;
+        owner.pointerType = claim.pointerType;
+      }
+      // Anything else is another finger: the drag stays with the first.
+      return;
+    }
+    dragOwnerRef.current = { side, startX: clientX, ...claim };
     if (side === 'left') {
       isDraggingLeft.current = true;
       dragStartXRef.current = clientX;
@@ -119,8 +160,8 @@ function PanelResizers({ controlRef }) {
     try { window.dispatchEvent(new CustomEvent('panelWidthChanging', { detail: { side, width: w } })); } catch { }
   };
 
-  const onDragMove = (e) => {
-    latestResizeClientXRef.current = e.touches?.[0]?.clientX ?? e.clientX;
+  const onDragMove = (clientX) => {
+    latestResizeClientXRef.current = clientX;
     if (!resizeRafRef.current) {
       resizeRafRef.current = requestAnimationFrame(applyResizeUpdate);
     }
@@ -146,6 +187,7 @@ function PanelResizers({ controlRef }) {
         window.dispatchEvent(new CustomEvent('panelWidthChanged', { detail: { side, width: widthRef.current } }));
       } catch { }
     }
+    dragOwnerRef.current = null;
     setHeldSide(null);
     document.body.style.userSelect = '';
     document.body.style.cursor = '';
@@ -176,6 +218,9 @@ function PanelResizers({ controlRef }) {
   controlRef.current = {
     isDragging: () => isDraggingLeft.current || isDraggingRight.current,
     begin: (side) => {
+      // A bar already held by a hand stays with the hand.
+      if (dragOwnerRef.current) return;
+      dragOwnerRef.current = { side, gamepad: true };
       dragStartXRef.current = 0;
       latestResizeClientXRef.current = 0;
       if (side === 'left') {
@@ -189,6 +234,7 @@ function PanelResizers({ controlRef }) {
     },
     /** @param {number} pointerDx px the virtual cursor moved this frame */
     by: (side, pointerDx) => {
+      if (!dragOwnerRef.current?.gamepad) return;
       const live = side === 'left' ? isDraggingLeft.current : isDraggingRight.current;
       if (!live) return;
       latestResizeClientXRef.current += pointerDx;
@@ -197,7 +243,9 @@ function PanelResizers({ controlRef }) {
       // the thing that made the panel lag the stick.
       applyResizeUpdate();
     },
-    end: () => endDrag(),
+    end: () => {
+      if (dragOwnerRef.current?.gamepad) endDrag();
+    },
   };
 
   // Render overlay resizer bars that sit just outside panels
@@ -260,18 +308,21 @@ function PanelResizers({ controlRef }) {
           onMouseDown={(e) => {
             // prevent canvas panning on resizer mouse down
             e.stopPropagation();
-            beginDrag('left', e.clientX);
+            beginDrag('left', e.clientX, { mouse: true });
           }}
           onTouchStart={(e) => {
             if (e && e.cancelable) { e.preventDefault(); }
             e.stopPropagation();
-            if (e.touches?.[0]) beginDrag('left', e.touches[0].clientX);
+            // changedTouches holds the finger that just landed; touches[0] is
+            // the oldest finger on the screen, which may be somewhere else.
+            const t = e.changedTouches?.[0];
+            if (t) beginDrag('left', t.clientX, { touchId: t.identifier });
           }}
           onPointerDown={(e) => {
             if (e.pointerType !== 'mouse') {
               e.preventDefault();
               e.stopPropagation();
-              beginDrag('left', e.clientX);
+              beginDrag('left', e.clientX, { pointerId: e.pointerId, pointerType: e.pointerType });
             }
           }}
           onWheel={(e) => {
@@ -303,18 +354,19 @@ function PanelResizers({ controlRef }) {
           }}
           onMouseDown={(e) => {
             e.stopPropagation();
-            beginDrag('right', e.clientX);
+            beginDrag('right', e.clientX, { mouse: true });
           }}
           onTouchStart={(e) => {
             if (e && e.cancelable) { e.preventDefault(); }
             e.stopPropagation();
-            if (e.touches?.[0]) beginDrag('right', e.touches[0].clientX);
+            const t = e.changedTouches?.[0];
+            if (t) beginDrag('right', t.clientX, { touchId: t.identifier });
           }}
           onPointerDown={(e) => {
             if (e.pointerType !== 'mouse') {
               e.preventDefault();
               e.stopPropagation();
-              beginDrag('right', e.clientX);
+              beginDrag('right', e.clientX, { pointerId: e.pointerId, pointerType: e.pointerType });
             }
           }}
           onWheel={(e) => {
@@ -347,11 +399,49 @@ function PanelResizers({ controlRef }) {
         try { e.preventDefault(); } catch { }
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
       }
-      onDragMove(e);
+      const owner = dragOwnerRef.current;
+      if (!owner || owner.gamepad) return;
+      if (e.touches) {
+        // A touch list without the owning finger means it is gone (its end was lost).
+        if (owner.touchId == null) return;
+        const x = touchX(e.touches, owner.touchId);
+        if (x == null) { endDrag(); return; }
+        onDragMove(x);
+      } else if (typeof e.pointerId === 'number') {
+        if (owner.pointerId != null ? e.pointerId === owner.pointerId : (owner.mouse && e.pointerType === 'mouse')) {
+          onDragMove(e.clientX);
+        }
+      } else if (owner.mouse) {
+        onDragMove(e.clientX);
+      }
     };
-    const up = () => {
+    // Only the input that grabbed the bar lets it go; another finger lifting
+    // leaves the drag running.
+    const up = (e) => {
       if (!isDraggingLeft.current && !isDraggingRight.current) return;
-      endDrag();
+      const owner = dragOwnerRef.current;
+      if (!owner || owner.gamepad) return;
+      if (e.changedTouches) {
+        // touchend/touchcancel: done once the owning finger has left the screen.
+        if (owner.touchId != null && !hasTouch(e.touches, owner.touchId)) endDrag();
+      } else if (typeof e.pointerId === 'number') {
+        if (owner.pointerId != null ? e.pointerId === owner.pointerId : (owner.mouse && e.pointerType === 'mouse')) endDrag();
+      } else if (owner.mouse) {
+        endDrag();
+      }
+    };
+    // A new press that proves the owner is gone ends the drag before anything
+    // else handles the press, so a lost release can't latch the bar to a finger
+    // that has left: a touch list without the owning finger, or a new primary
+    // pointer of the owner's type (primary means no other pointer of that type
+    // is down).
+    const dropStaleDrag = (e) => {
+      const owner = dragOwnerRef.current;
+      if (!owner || owner.gamepad) return;
+      const gone = e.touches
+        ? owner.touchId != null && !hasTouch(e.touches, owner.touchId)
+        : owner.pointerId != null && e.isPrimary && e.pointerType === owner.pointerType && e.pointerId !== owner.pointerId;
+      if (gone) endDrag();
     };
     const blockWheelWhileDragging = (e) => {
       // Only block global wheel when dragging to avoid interfering with normal scroll
@@ -380,6 +470,8 @@ function PanelResizers({ controlRef }) {
     // under it.
     window.addEventListener('touchcancel', up);
     window.addEventListener('pointercancel', up);
+    window.addEventListener('touchstart', dropStaleDrag, { capture: true });
+    window.addEventListener('pointerdown', dropStaleDrag, { capture: true });
     window.addEventListener('wheel', blockWheelWhileDragging, { passive: false });
     return () => {
       window.removeEventListener('mousemove', move);
@@ -390,6 +482,8 @@ function PanelResizers({ controlRef }) {
       window.removeEventListener('pointerup', up);
       window.removeEventListener('touchcancel', up);
       window.removeEventListener('pointercancel', up);
+      window.removeEventListener('touchstart', dropStaleDrag, { capture: true });
+      window.removeEventListener('pointerdown', dropStaleDrag, { capture: true });
       window.removeEventListener('wheel', blockWheelWhileDragging);
     };
   }, []);
