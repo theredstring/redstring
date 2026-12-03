@@ -168,8 +168,20 @@ const LOCAL_FILE_ERROR = {
   NOT_FOUND: 'LOCAL_FILE_NOT_FOUND',
   // The file is there but couldn't be read or understood (half-synced by a
   // cloud drive, cut off mid-write, written by a newer Redstring).
-  UNREADABLE: 'LOCAL_FILE_UNREADABLE'
+  UNREADABLE: 'LOCAL_FILE_UNREADABLE',
+  // The browser never answered a call on the file (finding, opening or
+  // reading it), so after LOCAL_FILE_STALL_MS the read gave up.
+  UNRESPONSIVE: 'LOCAL_FILE_UNRESPONSIVE'
 };
+
+/**
+ * The longest a browser file call in a local read may go unanswered. A healthy
+ * read of even a large universe takes a second or two; a call the browser
+ * never answers used to keep the loading screen up for good. It bounds only
+ * the browser's own calls, never a permission prompt (that waits on the person)
+ * and never parsing.
+ */
+export const LOCAL_FILE_STALL_MS = 20000;
 
 /** SHA-256 of a file's bytes, as hex, or null where WebCrypto isn't available. */
 async function hashFileBytes(content) {
@@ -1191,7 +1203,12 @@ class UniverseBackend {
           continue;
         }
 
-        const result = await this.ensureLocalFileHandle(universe, { metadata });
+        // One file the browser never answers for must not hold up the rest.
+        const result = await this._boundLocalFileCall(universe, this.ensureLocalFileHandle(universe, { metadata }))
+          .catch((error) => {
+            umWarn(`[FileHandles] Restoring ${universeSlug} stopped: ${error?.message || error}`);
+            return null;
+          });
         if (result?.success && result.handle) {
           umLog(`[FileHandles] ✓ Successfully restored file handle for ${universeSlug}: ${result.displayPath || 'unknown'}`);
           restoredAny = true;
@@ -4881,8 +4898,14 @@ class UniverseBackend {
     //    read it back makes every refresh look like data loss when the most
     //    recent edits haven't been committed yet, or when previous sessions
     //    failed to commit (e.g. App-auth 404 before the OAuth fallback).
+    // The file is there but the browser never answered for it. Its browser
+    // cache may be older than it, so say why instead of opening the cache.
+    if (localRes?.error?.code === LOCAL_FILE_ERROR.UNRESPONSIVE) {
+      throw localRes.error;
+    }
+
     const browserRes = resultsMap.get(SOURCE_OF_TRUTH.BROWSER);
-    const hasWritableLocalFile = !!universe.localFile?.enabled && !!this.fileHandles.get(universe.slug);
+    const hasWritableLocalFile =!!universe.localFile?.enabled && !!this.fileHandles.get(universe.slug);
     const browserIsRealPersistence = !hasWritableLocalFile;
     if (browserRes?.data && browserIsRealPersistence) {
       umLog('[UniverseBackend] Using Browser Storage fallback (git-only / no local file handle)');
@@ -4907,6 +4930,11 @@ class UniverseBackend {
       slug: universe.slug,
       sourceOfTruth: universe.sourceOfTruth
     });
+    if (!universe.localFile?.enabled && !hasLinkedGitRepo) {
+      // Only this browser's copy was left to read (its file was unlinked, say),
+      // and there isn't one.
+      throw createLocalFileError(LOCAL_FILE_ERROR.NOT_FOUND, `${universe.name || universe.slug} isn't stored in this browser. Link its file to open it.`);
+    }
     throw createLocalFileError(LOCAL_FILE_ERROR.NOT_FOUND, 'Failed to load universe from any configured source. Reconnect the file or check your network.');
   }
 
@@ -6681,7 +6709,7 @@ class UniverseBackend {
   async loadFromLocalFile(universe, options = {}) {
     const { allowPermissionPrompt = true } = options;
     const slug = universe.slug;
-    const ensureResult = await this.ensureLocalFileHandle(universe);
+    const ensureResult = await this._boundLocalFileCall(universe, this.ensureLocalFileHandle(universe));
     const fileHandle = this.fileHandles.get(slug);
 
     if (!fileHandle) {
@@ -6757,10 +6785,11 @@ class UniverseBackend {
       // Taken before the read: a save from elsewhere landing during the read
       // then shows as a change at the next save (asked about) rather than
       // being taken for what was read (and written over).
-      statBeforeRead = await statFile(fileHandle);
+      statBeforeRead = await this._boundLocalFileCall(universe, statFile(fileHandle));
       // As bytes: a big universe is more than one string can hold.
-      bytes = await readFileBytes(fileHandle);
+      bytes = await this._boundLocalFileCall(universe, readFileBytes(fileHandle));
     } catch (error) {
+      if (error?.code === LOCAL_FILE_ERROR.UNRESPONSIVE) throw error;
       const name = String(error?.name || '');
       const message = String(error?.message || '');
 
@@ -6828,6 +6857,37 @@ class UniverseBackend {
   }
 
   /** @private The linked file is there but couldn't be read: stop writing to it. */
+  /**
+   * Wait on one browser call of a local read, for at most LOCAL_FILE_STALL_MS.
+   * One the browser never answers fails the read as UNRESPONSIVE and marks the
+   * file unreadable, so nothing is written over a file that was never read.
+   * Path-handle platforms (Electron, Capacitor) are left as they were.
+   * @private
+   */
+  async _boundLocalFileCall(universe, call) {
+    if (usesPathHandles()) return call;
+    const STALLED = Symbol('stalled');
+    let timer = null;
+    try {
+      const result = await Promise.race([
+        call,
+        new Promise((resolve) => { timer = setTimeout(() => resolve(STALLED), LOCAL_FILE_STALL_MS); })
+      ]);
+      if (result !== STALLED) return result;
+    } finally {
+      clearTimeout(timer);
+    }
+    const fileName = universe?.localFile?.fileName
+      || universe?.localFile?.displayPath?.split(/[/\\]/).pop()
+      || `${universe?.slug}.redstring`;
+    umWarn(`[UniverseBackend] The browser did not answer for ${fileName} within ${LOCAL_FILE_STALL_MS}ms; giving up on this read`);
+    this._markLocalFileUnreadable(universe, 'browser did not answer');
+    throw createLocalFileError(
+      LOCAL_FILE_ERROR.UNRESPONSIVE,
+      `Your browser didn't open ${fileName}. Nothing has been changed.`
+    );
+  }
+
   _markLocalFileUnreadable(universe, reason) {
     if (!universe?.slug) return;
     if (!this.unreadableLocalFiles) this.unreadableLocalFiles = new Map();
@@ -8430,6 +8490,27 @@ class UniverseBackend {
     this.saveToStorage();
     this.notifyStatus('info', `Unlinked local file from ${universe.name || universeSlug}`);
     return { success: true };
+  }
+
+  /**
+   * After the person unlinks a universe's file: if the loading screen (or its
+   * error) is still waiting on that universe, load it from what is left. The
+   * wait was on the read of the file just unlinked, which may never finish.
+   * A universe already open is left alone, since its canvas may hold edits a
+   * reload would replace. Called by the Unlink action only; swapping the file
+   * loads the new one itself.
+   */
+  async loadAfterUnlinkingFile(universeSlug) {
+    const storeState = this.storeOperations?.getState?.();
+    const waiting = storeState?.isUniverseLoading || !!storeState?.universeLoadingError;
+    if (universeSlug !== this.activeUniverseSlug || !waiting) return false;
+    try {
+      return await this.retryActiveUniverseLoad();
+    } catch (error) {
+      umWarn('[UniverseBackend] Loading after unlinking the file failed:', error?.message || error);
+      this.storeOperations?.setUniverseError?.(error?.message || `Could not load ${universeSlug}.`);
+      return false;
+    }
   }
 
   /**

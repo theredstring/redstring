@@ -3609,6 +3609,7 @@ const UniverseManager = ({ variant = 'panel', onRequestClose }) => {
       setLoading(true);
       await universeManagerService.removeLocalFile(slug);
       setSyncStatus({ type: 'info', message: 'Local file link removed' });
+      await universeBackend.loadAfterUnlinkingFile(slug);
       await refreshState();
     } catch (err) {
       umError('[UniverseManager] Remove local file failed:', err);
