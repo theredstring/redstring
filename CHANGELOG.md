@@ -4,6 +4,16 @@ All notable changes to Redstring are documented in this file. Logs should be bri
 
 Versions before 0.1.0-alpha were never released. They are numbered after the fact to mark milestones in development.
 
+## [1.0.2] - 2026-12-03
+
+### Removed
+- **The Download App pill** at the bottom of the canvas. Onboarding offers the apps now.
+
+### Fixed
+- **A universe linked to a file could load forever in the browser** when the browser stopped answering for the file, and unlinking the file didn't end it. The load now stops after 20 seconds and says why, nothing changed. Unlinking opens the universe from what is left.
+- **A second finger took over a panel's resize bar**, and lifting it ended the drag the first finger was holding.
+- **Open buttons for outside pages could do nothing** in iPhone and iPad browsers: the Privacy Policy and the app downloads.
+
 ## [1.0.1] - 2026-11-25
 
 ### Added
@@ -12,9 +22,6 @@ Versions before 0.1.0-alpha were never released. They are numbered after the fac
 
 ### Changed
 - **Onboarding's setup screen is shorter.** The lines under its cards are gone, and in the browser its heading sits beside the back button.
-
-### Removed
-- **The Download App pill** at the bottom of the canvas. Onboarding offers the apps now.
 
 ### Fixed
 - **The iPhone, iPad and Android apps always opened on the Universes tab**, even with a universe to reopen, and showed an empty canvas before it arrived.
