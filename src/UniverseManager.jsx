@@ -1034,6 +1034,19 @@ const UniverseManager = ({ variant = 'panel', onRequestClose }) => {
           return;
         }
 
+        // Ask for the workspace folder now, while the Create click still
+        // counts. Asked after creating the universe, the browser could take it
+        // as no click at all: the folder write failed and the file went
+        // wherever the save dialog pointed, never into the folder.
+        try {
+          const { checkWorkspacePermission, requestWorkspacePermission } = await import('./services/workspaceFolderService.js');
+          if ((await checkWorkspacePermission()) === 'prompt') {
+            await requestWorkspacePermission();
+          }
+        } catch (permissionError) {
+          umLog('[UniverseManager] Workspace folder permission check failed:', permissionError);
+        }
+
         let createdSlug = null;
         try {
           setLoading(true);

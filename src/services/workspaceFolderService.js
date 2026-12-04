@@ -361,17 +361,15 @@ export async function getFileFromWorkspace(fileName) {
 
     // Web: use FileSystemDirectoryHandle
     try {
-        // Check permission if needed
-        if (dirHandle.requestPermission) {
+        // Never ask here. This runs at startup and on autosave, with no click
+        // behind it, and a permission request made then may never be answered:
+        // it held every linked file's restore, and the load waiting on it, for
+        // good. A folder not already allowed is no match; the caller falls
+        // back to the file's own stored handle, and asking is left to a click
+        // (Allow access, requestWorkspacePermission).
+        if (dirHandle.queryPermission) {
             const status = await dirHandle.queryPermission({ mode: 'readwrite' });
-            if (status !== 'granted') {
-                try {
-                    const reqStatus = await dirHandle.requestPermission({ mode: 'readwrite' });
-                    if (reqStatus !== 'granted') return null;
-                } catch (e) {
-                    return null;
-                }
-            }
+            if (status !== 'granted') return null;
         }
 
         // Try to get existing file
