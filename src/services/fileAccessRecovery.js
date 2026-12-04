@@ -15,7 +15,8 @@
 import {
   getWorkspaceHandle,
   checkWorkspacePermission,
-  requestWorkspacePermission
+  requestWorkspacePermission,
+  fileThroughWorkspace
 } from './workspaceFolderService.js';
 import {
   checkFileHandlePermission,
@@ -70,9 +71,12 @@ export async function readFileAccess() {
   if (universe?.localFile?.enabled) {
     const fileHandle = await fileHandleFor(backend, universe.slug);
     if (isBrowserHandle(fileHandle)) {
+      let state = await checkFileHandlePermission(fileHandle);
+      // A file the allowed folder reaches is allowed, whatever its own handle says.
+      if (state !== 'granted' && (await fileThroughWorkspace(fileHandle))) state = 'granted';
       access.file = {
         name: fileHandle.name || universe.localFile.fileName || `${universe.slug}.redstring`,
-        state: await checkFileHandlePermission(fileHandle),
+        state,
         isSourceOfTruth: universe.sourceOfTruth === 'local'
       };
     }
@@ -103,10 +107,11 @@ export async function activeLoadBlockedByFileAccess() {
  *
  * MUST run from a click handler. Both asks go before anything slow, while the
  * click is still fresh enough for the browser to accept them. The folder goes
- * first: a grant on it covers the files inside, so for a universe that lives
- * in the workspace folder the file's own ask is usually already answered and
- * the person sees one prompt, not two. If the browser still wants a second
- * click for the file, the returned state says so and the modal asks for it.
+ * first: the files inside are then opened through it, so a universe that
+ * lives in the workspace folder needs no ask of its own and the person sees
+ * one prompt, not two. A file outside the folder still gets its own ask; if
+ * the browser wants a second click for it, the returned state says so and the
+ * modal asks for it.
  *
  * @returns {Promise<ReturnType<typeof readFileAccess>>} the state afterwards
  */
@@ -121,7 +126,12 @@ export async function grantFileAccess() {
 
   if (universe?.localFile?.enabled) {
     const fileHandle = await fileHandleFor(backend, universe.slug);
-    if (isBrowserHandle(fileHandle) && (await checkFileHandlePermission(fileHandle)) !== 'granted') {
+    // Only when the folder doesn't reach it: the folder's grant does not
+    // unlock a handle picked on its own, but the file reached through the
+    // folder needs no second ask.
+    if (isBrowserHandle(fileHandle)
+      && (await checkFileHandlePermission(fileHandle)) !== 'granted'
+      && !(await fileThroughWorkspace(fileHandle))) {
       await requestFileHandlePermission(fileHandle);
     }
   }

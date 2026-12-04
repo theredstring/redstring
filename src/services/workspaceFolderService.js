@@ -1,6 +1,7 @@
 
 import { isElectron } from '../utils/fileAccessAdapter.js';
 import { isCapacitor, universesFolderHandle, ensureUniversesFolder } from '../utils/capacitorAdapter.js';
+import { answerWithin, queryPermissionWithin, forgetUnansweredPermissions } from '../utils/answerWithin.js';
 
 const WORKSPACE_DB_NAME = 'redstring-workspace';
 const WORKSPACE_STORE_NAME = 'folder-handles';
@@ -11,7 +12,12 @@ const CAPACITOR_OVERRIDE_KEY = 'redstring_capacitor_workspace_folder';
 let _cachedHandle = null;
 
 // Opens the IndexedDB instance (web only)
+// Bounded: a lookup that runs as a universe opens must not wait on it for good.
 function openWorkspaceDB() {
+    return answerWithin(openWorkspaceDBUnbounded(), 4000, 'opening the workspace folder link');
+}
+
+function openWorkspaceDBUnbounded() {
     return new Promise((resolve, reject) => {
         const request = indexedDB.open(WORKSPACE_DB_NAME, 1);
         request.onupgradeneeded = (event) => {
@@ -135,14 +141,6 @@ export async function getWorkspaceHandle() {
 
         if (handle) {
             _cachedHandle = handle;
-            // Verify permission is still granted if we can
-            if (handle.queryPermission) {
-                const state = await handle.queryPermission({ mode: 'readwrite' });
-                if (state !== 'granted') {
-                    // If queryPermission returns prompt or denied, we might need to re-request
-                    // but we return the handle anyway so the UI can prompt
-                }
-            }
         }
         return handle;
     } catch (error) {
@@ -165,7 +163,7 @@ export async function checkWorkspacePermission() {
     }
 
     try {
-        return await handle.queryPermission({ mode: 'readwrite' });
+        return await queryPermissionWithin(handle, 'readwrite', 2000, 'the workspace folder permission');
     } catch (error) {
         console.warn('[WorkspaceFolderService] Failed to query workspace permission:', error);
         return 'denied';
@@ -185,6 +183,7 @@ export async function requestWorkspacePermission() {
         return 'granted';
     }
 
+    forgetUnansweredPermissions();
     try {
         return await handle.requestPermission({ mode: 'readwrite' });
     } catch (error) {
@@ -368,12 +367,12 @@ export async function getFileFromWorkspace(fileName) {
         // back to the file's own stored handle, and asking is left to a click
         // (Allow access, requestWorkspacePermission).
         if (dirHandle.queryPermission) {
-            const status = await dirHandle.queryPermission({ mode: 'readwrite' });
+            const status = await queryPermissionWithin(dirHandle, 'readwrite', 2000, 'the workspace folder permission');
             if (status !== 'granted') return null;
         }
 
         // Try to get existing file
-        return await dirHandle.getFileHandle(fileName, { create: false });
+        return await answerWithin(dirHandle.getFileHandle(fileName, { create: false }), 4000, `finding ${fileName} in the workspace folder`);
     } catch (error) {
         // File doesn't exist or permission issue
         return null;
@@ -388,4 +387,55 @@ export async function getFileFromWorkspace(fileName) {
 export async function fileExistsInWorkspace(fileName) {
     const handle = await getFileFromWorkspace(fileName);
     return handle !== null;
+}
+
+const isBrowserFileHandle = (handle) =>
+    !!handle && typeof handle === 'object' && handle.kind === 'file';
+
+/**
+ * Where a file sits inside the workspace folder, as path parts, or null when
+ * it isn't in there. Needs no permission (the browser answers it for a folder
+ * whose access has lapsed), so it can decide what to ask for before asking.
+ * @param {FileSystemFileHandle} fileHandle
+ * @returns {Promise<string[]|null>}
+ */
+export async function workspacePathOf(fileHandle) {
+    if (isElectron() || isCapacitor() || !isBrowserFileHandle(fileHandle)) return null;
+    try {
+        const dirHandle = await getWorkspaceHandle();
+        if (!dirHandle || typeof dirHandle.resolve !== 'function') return null;
+        const parts = await answerWithin(dirHandle.resolve(fileHandle), 3000, `where ${fileHandle.name} is`);
+        return Array.isArray(parts) && parts.length > 0 ? parts : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The same file, reached through the workspace folder, when the folder is
+ * allowed and the file is inside it; otherwise null. Never asks.
+ *
+ * Chrome keeps a file's permission with the handle it was picked as: allowing
+ * the folder does not unlock a handle picked on its own, even one for a file
+ * in that folder. So a universe linked by picking its file asked again on
+ * every visit, after the folder had already been allowed. Reaching the file
+ * through the folder carries the folder's permission, so one Allow covers
+ * every universe that lives there.
+ * @param {FileSystemFileHandle} fileHandle
+ * @returns {Promise<FileSystemFileHandle|null>}
+ */
+export async function fileThroughWorkspace(fileHandle) {
+    const parts = await workspacePathOf(fileHandle);
+    if (!parts) return null;
+    try {
+        if ((await checkWorkspacePermission()) !== 'granted') return null;
+        let dir = await getWorkspaceHandle();
+        for (const part of parts.slice(0, -1)) {
+            dir = await answerWithin(dir.getDirectoryHandle(part), 3000, `the folder ${part}`);
+        }
+        const name = parts[parts.length - 1];
+        return await answerWithin(dir.getFileHandle(name), 4000, `finding ${name} in the workspace folder`);
+    } catch {
+        return null;
+    }
 }

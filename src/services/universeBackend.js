@@ -1005,6 +1005,10 @@ class UniverseBackend {
     let existingHandle = this.fileHandles.get(slug);
     if (existingHandle) {
       const access = await verifyFileHandleAccess(existingHandle);
+      if (access?.isValid && access.needsPermissionPrompt) {
+        const viaFolder = await this._openThroughWorkspace(universe, existingHandle, metadataHint);
+        if (viaFolder) return viaFolder;
+      }
       if (access?.isValid) {
         const displayPath = metadataHint?.displayPath || metadataHint?.fileName || universe.localFile.displayPath;
         await this.updateLocalFileState(universe, {
@@ -1073,6 +1077,14 @@ class UniverseBackend {
 
     // 1. Try to restore specific handle from IndexedDB first (most accurate)
     const restore = await attemptRestoreFileHandle(slug, existingHandle);
+    if (restore.needsPermission) {
+      const viaFolder = await this._openThroughWorkspace(
+        universe,
+        restore.handle || restore.metadata?.handle,
+        restore.metadata || metadataHint
+      );
+      if (viaFolder) return viaFolder;
+    }
     if (restore.success && restore.handle) {
       this.fileHandles.set(slug, restore.handle);
 
@@ -1176,6 +1188,36 @@ class UniverseBackend {
     }
 
     return restore;
+  }
+
+  /**
+   * The universe's file reached through the workspace folder, when the folder
+   * is allowed and holds it: linked and connected, with no ask. Null otherwise.
+   * See fileThroughWorkspace for why a folder grant doesn't reach a handle
+   * picked on its own.
+   * @private
+   */
+  async _openThroughWorkspace(universe, handle, metadata = null) {
+    if (usesPathHandles() || !handle || typeof handle !== 'object') return null;
+    const { fileThroughWorkspace } = await import('./workspaceFolderService.js');
+    const viaFolder = await fileThroughWorkspace(handle);
+    if (!viaFolder) return null;
+
+    this.fileHandles.set(universe.slug, viaFolder);
+    try {
+      await storeFileHandleMetadata(universe.slug, viaFolder, { lastAccessed: Date.now() });
+    } catch (error) {
+      umWarn(`[FileHandles] Could not remember ${universe.slug}'s file through the workspace folder:`, error);
+    }
+    await this.updateLocalFileState(universe, {
+      fileHandleStatus: 'connected',
+      hadFileHandle: true,
+      reconnectMessage: null,
+      unavailableReason: null,
+      lastAccessed: Date.now()
+    });
+    umLog(`[FileHandles] ${universe.slug}: opened ${viaFolder.name} through the workspace folder`);
+    return { success: true, handle: viaFolder, metadata: metadata || null, source: 'workspace' };
   }
 
   /**
@@ -1330,10 +1372,11 @@ class UniverseBackend {
     for (const universe of this.getAllUniverses()) {
       if (!universe?.slug || !universe.localFile?.enabled) continue;
 
-      const hadHandle = !!this.fileHandles.get(universe.slug);
+      const previous = this.fileHandles.get(universe.slug) || null;
       try {
         const result = await this.ensureLocalFileHandle(universe);
-        if (result?.success && result.handle && !hadHandle) {
+        // New, or the old handle traded for the folder's: either way it opens now.
+        if (result?.success && result.handle && !result.needsPermission && result.handle !== previous) {
           reconnected.push(universe.slug);
         }
       } catch (error) {
@@ -3731,10 +3774,21 @@ class UniverseBackend {
       }
       const permission = await checkFileHandlePermission(fileHandle);
       if (permission === 'granted') return;
-      const granted = await requestFileHandlePermission(fileHandle);
-      if (granted !== 'granted') {
-        throw new Error('Permission denied for local file access');
+      const viaFolder = await this._openThroughWorkspace(universe, fileHandle, null);
+      if (viaFolder) {
+        fileHandle = viaFolder.handle;
+        return;
       }
+      // Never asked from a save. An autosave has no click behind it, and one
+      // that lands just after a click raised the browser's prompt out of
+      // nowhere, for a universe the person wasn't opening. Asking is left to
+      // Allow access and to opening a universe.
+      await this.updateLocalFileState(universe, {
+        fileHandleStatus: 'permission_needed',
+        reconnectMessage: 'Grant file access permission to resume saving.',
+        unavailableReason: 'Grant file access permission to resume saving.'
+      });
+      throw new Error('Permission denied for local file access');
     };
 
     const isPermissionError = (error) => {
@@ -6692,7 +6746,7 @@ class UniverseBackend {
     const { allowPermissionPrompt = true } = options;
     const slug = universe.slug;
     const ensureResult = await this._boundLocalFileCall(universe, this.ensureLocalFileHandle(universe));
-    const fileHandle = this.fileHandles.get(slug);
+    let fileHandle = this.fileHandles.get(slug);
 
     if (!fileHandle) {
       const message = ensureResult?.message || 'Local file connection not available. Reconnect the file to continue.';
@@ -6712,37 +6766,44 @@ class UniverseBackend {
         throw createLocalFileError(LOCAL_FILE_ERROR.PERMISSION, message);
       }
 
-      let permission = 'denied';
-      try {
-        permission = await requestFileHandlePermission(fileHandle);
-      } catch (error) {
-        umWarn('[UniverseBackend] Permission request failed for local file:', error);
-        throw createLocalFileError(LOCAL_FILE_ERROR.PERMISSION, error?.message || message);
-      }
+      // A file in the workspace folder: ask for the folder, so this one ask
+      // covers every universe there instead of one prompt per universe.
+      const viaFolder = await this._askForWorkspaceCovering(universe, fileHandle);
+      if (viaFolder) {
+        fileHandle = viaFolder.handle;
+      } else {
+        let permission = 'denied';
+        try {
+          permission = await requestFileHandlePermission(fileHandle);
+        } catch (error) {
+          umWarn('[UniverseBackend] Permission request failed for local file:', error);
+          throw createLocalFileError(LOCAL_FILE_ERROR.PERMISSION, error?.message || message);
+        }
 
-      if (permission !== 'granted') {
+        if (permission !== 'granted') {
+          await this.updateLocalFileState(universe, {
+            fileHandleStatus: 'permission_needed',
+            reconnectMessage: message,
+            unavailableReason: message
+          });
+          throw createLocalFileError(LOCAL_FILE_ERROR.PERMISSION, message);
+        }
+
         await this.updateLocalFileState(universe, {
-          fileHandleStatus: 'permission_needed',
-          reconnectMessage: message,
-          unavailableReason: message
-        });
-        throw createLocalFileError(LOCAL_FILE_ERROR.PERMISSION, message);
-      }
-
-      await this.updateLocalFileState(universe, {
-        fileHandleStatus: 'connected',
-        reconnectMessage: null,
-        unavailableReason: null,
-        hadFileHandle: true,
-        lastAccessed: Date.now()
-      });
-
-      try {
-        await storeFileHandleMetadata(slug, fileHandle, {
+          fileHandleStatus: 'connected',
+          reconnectMessage: null,
+          unavailableReason: null,
+          hadFileHandle: true,
           lastAccessed: Date.now()
         });
-      } catch (metadataError) {
-        umWarn('[UniverseBackend] Failed to persist metadata after permission grant:', metadataError);
+
+        try {
+          await storeFileHandleMetadata(slug, fileHandle, {
+            lastAccessed: Date.now()
+          });
+        } catch (metadataError) {
+          umWarn('[UniverseBackend] Failed to persist metadata after permission grant:', metadataError);
+        }
       }
     }
 
@@ -6836,6 +6897,23 @@ class UniverseBackend {
       this._markLocalFileUnreadable(universe, error?.message || 'unreadable');
       throw createLocalFileError(LOCAL_FILE_ERROR.UNREADABLE, `Invalid local file format: ${error.message}`);
     }
+  }
+
+  /**
+   * From a click: when the file lives in the workspace folder and the folder
+   * isn't allowed, ask for the folder and open the file through it. Null when
+   * the file isn't in the folder or the folder was refused.
+   * @private
+   */
+  async _askForWorkspaceCovering(universe, fileHandle) {
+    if (usesPathHandles()) return null;
+    const { workspacePathOf, checkWorkspacePermission, requestWorkspacePermission } = await import('./workspaceFolderService.js');
+    if (!(await workspacePathOf(fileHandle))) return null;
+    if ((await checkWorkspacePermission()) !== 'granted') {
+      const state = await requestWorkspacePermission().catch(() => null);
+      if (state !== 'granted') return null;
+    }
+    return this._openThroughWorkspace(universe, fileHandle, null);
   }
 
   /** @private The linked file is there but couldn't be read: stop writing to it. */

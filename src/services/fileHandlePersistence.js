@@ -14,6 +14,13 @@
 import { isElectron, fileExists } from '../utils/fileAccessAdapter.js';
 import { isCapacitor, isCapacitorHandle, capFileExists } from '../utils/capacitorAdapter.js';
 import { vlog } from '../utils/verboseLog.js';
+import { answerWithin, isNoAnswer, queryPermissionWithin, forgetUnansweredPermissions } from '../utils/answerWithin.js';
+
+// How long one browser call in a file lookup may take before the lookup
+// carries on without it (see answerWithin).
+const OPEN_DB_MS = 4000;
+const PERMISSION_MS = 2000;
+const GET_FILE_MS = 4000;
 
 const platformTag = () => (isElectron() ? 'electron' : isCapacitor() ? 'capacitor' : 'browser');
 
@@ -86,7 +93,9 @@ const electronClear = async () => {
 /**
  * Open the IndexedDB database for file handle metadata
  */
-const openDB = () => {
+const openDB = () => answerWithin(openDBUnbounded(), OPEN_DB_MS, 'opening the saved file links');
+
+const openDBUnbounded = () => {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     
@@ -361,8 +370,14 @@ export const checkFileHandlePermission = async (fileHandle) => {
   
   try {
     // Check current permission state
-    const permission = await fileHandle.queryPermission({ mode: 'readwrite' });
-    return permission;
+    // Unanswered counts as 'prompt': the person is offered Allow access
+    // rather than told the file is gone.
+    return await queryPermissionWithin(
+      fileHandle,
+      'readwrite',
+      PERMISSION_MS,
+      `the permission of ${fileHandle.name || 'a linked file'}`
+    );
   } catch (error) {
     console.warn('[FileHandles] Failed to query permission:', error);
     return 'denied';
@@ -389,6 +404,7 @@ export const requestFileHandlePermission = async (fileHandle) => {
     return 'denied';
   }
   
+  forgetUnansweredPermissions();
   try {
     const permission = await fileHandle.requestPermission({ mode: 'readwrite' });
     return permission;
@@ -474,13 +490,22 @@ export const verifyFileHandleAccess = async (fileHandle) => {
   }
 
   try {
-    await fileHandle.getFile();
+    await answerWithin(fileHandle.getFile(), GET_FILE_MS, `opening ${fileHandle.name || 'a linked file'}`);
     return {
       isValid: true,
       permission: 'granted',
       needsPermissionPrompt: false
     };
   } catch (error) {
+    if (isNoAnswer(error)) {
+      // Still linked as far as anyone knows; a click on Allow access tries again.
+      return {
+        isValid: true,
+        permission: 'prompt',
+        needsPermissionPrompt: true,
+        reason: 'no_answer'
+      };
+    }
     const name = String(error?.name || '');
     if (name === 'NotFoundError') {
       return {

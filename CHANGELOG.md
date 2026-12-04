@@ -11,9 +11,10 @@ Versions before 0.1.0-alpha were never released. They are numbered after the fac
 - **Start Without It** on the loading screen. It never worked.
 
 ### Fixed
-- **Universes linked to files never loaded after a reload in the browser** while a workspace folder was linked. Now a locked file asks for access instead.
+- **Universes linked to files loaded forever after a reload in the browser.** A browser call that doesn't answer is now given up on within seconds and Allow access comes up, nothing changed. Unlinking a file that's loading opens the universe from what is left.
+- **Allowing the workspace folder didn't reach universes linked by picking their file**, so the browser asked again for each one. One Allow on the folder now opens every universe in it.
+- **An autosave could raise the browser's file prompt** for a universe you weren't opening. Saves no longer ask.
 - **New from Local File didn't put the file in the workspace folder.** It asks for the folder when you click Create.
-- **A universe linked to a file could load forever in the browser** when the browser stopped answering for the file, and unlinking the file didn't end it. The load now stops after 20 seconds and says why, nothing changed. Unlinking opens the universe from what is left.
 - **A second finger took over a panel's resize bar**, and lifting it ended the drag the first finger was holding.
 - **Open buttons for outside pages could do nothing** in iPhone and iPad browsers: the Privacy Policy and the app downloads.
 

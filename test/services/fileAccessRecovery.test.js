@@ -2,12 +2,15 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 /**
  * readFileAccess must never ask, and grantFileAccess must ask for the folder
- * before the file: a grant on the folder covers the files inside it, which is
- * what keeps this to one browser prompt for a universe in the workspace.
+ * before the file: a file inside the allowed folder is then opened through
+ * it, which is what keeps this to one browser prompt for a universe in the
+ * workspace. The folder's grant does not reach the file's own handle (in
+ * Chrome a picked file's handle stays 'prompt' after its folder is allowed),
+ * so it is the folder route that covers it, not the grant.
  */
 
 const calls = [];
-const perms = { folder: 'prompt', file: 'prompt' };
+const perms = { folder: 'prompt', file: 'prompt', inFolder: true };
 
 const makeHandle = (key, name) => ({
   name,
@@ -16,8 +19,6 @@ const makeHandle = (key, name) => ({
   requestPermission: async () => {
     calls.push(`request:${key}`);
     perms[key] = 'granted';
-    // Chrome extends a folder grant to the files inside it.
-    if (key === 'folder') perms.file = 'granted';
     return perms[key];
   }
 });
@@ -43,7 +44,9 @@ vi.mock('../../src/services/universeBackend.js', () => ({ default: backend }));
 vi.mock('../../src/services/workspaceFolderService.js', () => ({
   getWorkspaceHandle: async () => folderHandle,
   checkWorkspacePermission: async () => perms.folder,
-  requestWorkspacePermission: async () => folderHandle.requestPermission()
+  requestWorkspacePermission: async () => folderHandle.requestPermission(),
+  fileThroughWorkspace: async (h) =>
+    (perms.folder === 'granted' && perms.inFolder ? { name: h.name, throughFolder: true } : null)
 }));
 vi.mock('../../src/services/fileHandlePersistence.js', () => ({
   checkFileHandlePermission: async (h) => h.queryPermission(),
@@ -62,6 +65,7 @@ beforeEach(() => {
   calls.length = 0;
   perms.folder = 'prompt';
   perms.file = 'prompt';
+  perms.inFolder = true;
 });
 
 describe('fileAccessRecovery', () => {
@@ -79,10 +83,18 @@ describe('fileAccessRecovery', () => {
     expect(fileAccessNeeded(after)).toBe(false);
   });
 
-  it('asks for the file itself when there is no folder to cover it', async () => {
+  it('asks for the file itself when it is not in the folder', async () => {
     perms.folder = 'granted';
+    perms.inFolder = false;
     await grantFileAccess();
     expect(calls).toEqual(['request:file', 'reconnect:folder']);
+  });
+
+  it('asks for nothing when the allowed folder already holds the file', async () => {
+    perms.folder = 'granted';
+    const after = await grantFileAccess();
+    expect(calls).toEqual(['reconnect:folder']);
+    expect(fileAccessNeeded(after)).toBe(false);
   });
 
   it('treats a locked local-first file as the reason the load failed', async () => {
