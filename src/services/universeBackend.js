@@ -4383,7 +4383,7 @@ class UniverseBackend {
    * boot (loadUniverseData → loadUniverseFromFile), so a success clears
    * universeLoadingError and re-arms saves exactly as a clean boot would.
    */
-  async retryActiveUniverseLoad() {
+  async retryActiveUniverseLoad(options = {}) {
     const universe = this.getActiveUniverse();
     if (!universe) throw new Error('There is no active universe to load.');
 
@@ -4391,7 +4391,7 @@ class UniverseBackend {
     // top of this one.
     this.pendingBackgroundLoadId = null;
 
-    const storeState = await this.loadUniverseData(universe);
+    const storeState = await this.loadUniverseData(universe, options);
     if (!storeState) throw new Error(`Could not load ${universe.name}.`);
     if (!this.storeOperations?.loadUniverseFromFile) {
       throw new Error('The app is still starting up. Try again in a moment.');
@@ -6910,8 +6910,14 @@ class UniverseBackend {
     const { workspacePathOf, checkWorkspacePermission, requestWorkspacePermission } = await import('./workspaceFolderService.js');
     if (!(await workspacePathOf(fileHandle))) return null;
     if ((await checkWorkspacePermission()) !== 'granted') {
+      // Refused once: not asked again from opening a universe this session,
+      // or every open would raise two prompts. Allow access can still ask.
+      if (this._workspaceAskRefused) return null;
       const state = await requestWorkspacePermission().catch(() => null);
-      if (state !== 'granted') return null;
+      if (state !== 'granted') {
+        this._workspaceAskRefused = true;
+        return null;
+      }
     }
     return this._openThroughWorkspace(universe, fileHandle, null);
   }

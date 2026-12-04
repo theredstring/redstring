@@ -51,7 +51,7 @@ describe('FileAccessModal', () => {
       loaded: true,
       access: { universeName: 'Nerd', folder: null, file: { ...FILE, isSourceOfTruth: false } }
     });
-    expect(screen.getByText('Let Redstring back into your files')).toBeTruthy();
+    expect(screen.getByText('Reconnect Files')).toBeTruthy();
     expect(screen.getByText(/aren’t being saved to nerd\.redstring/)).toBeTruthy();
   });
 

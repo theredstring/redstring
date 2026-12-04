@@ -4,7 +4,8 @@ import useGraphStore from '../../../store/graphStore.js';
 import useCanvasUIStore from '../../../store/canvasUIStore.js';
 import {
   readFileAccess,
-  grantFileAccess,
+  askForFileAccess,
+  reconnectAfterGrant,
   fileAccessNeeded,
   isGoogleChrome
 } from '../../../services/fileAccessRecovery.js';
@@ -70,13 +71,21 @@ function FileAccessHost({ suppressed = false }) {
   // gets this modal for the folder and the Git modal for the load.
   const loadFailed = !!universeLoadingError && !!access?.file?.isSourceOfTruth;
 
-  const onGrant = async () => {
-    const next = await grantFileAccess();
+  // `answered` flips the button off "waiting for your browser" once it has.
+  const onGrant = async ({ answered } = {}) => {
+    ui().setFileAccess(await askForFileAccess());
+    answered?.();
+
+    // Open whatever the browser allowed, even when the folder still wants a
+    // second click: a file allowed on its own opens its universe now, rather
+    // than waiting on the folder.
+    const next = await reconnectAfterGrant();
     ui().setFileAccess(next);
-    if (fileAccessNeeded(next)) return; // a second click, or blocked: the modal says which
-    if (useGraphStore.getState().universeLoadingError && next.file?.isSourceOfTruth) {
+    const fileAllowed = !next.file || next.file.state === 'granted';
+    if (fileAllowed && useGraphStore.getState().universeLoadingError && next.file?.isSourceOfTruth) {
       const { default: universeBackend } = await import('../../../services/universeBackend.js');
-      await universeBackend.retryActiveUniverseLoad();
+      // Everything to ask has been asked; the load must not ask again.
+      await universeBackend.retryActiveUniverseLoad({ allowPermissionPrompt: false });
     }
   };
 

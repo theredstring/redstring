@@ -113,9 +113,10 @@ export async function activeLoadBlockedByFileAccess() {
  * the browser wants a second click for it, the returned state says so and the
  * modal asks for it.
  *
- * @returns {Promise<ReturnType<typeof readFileAccess>>} the state afterwards
+ * @returns {Promise<ReturnType<typeof readFileAccess>>} the state once the
+ *   browser has answered (before anything is reconnected)
  */
-export async function grantFileAccess() {
+export async function askForFileAccess() {
   const backend = await loadBackend();
   const universe = backend.getActiveUniverse?.() || null;
 
@@ -136,9 +137,21 @@ export async function grantFileAccess() {
     }
   }
 
-  // The slow part. With the folder back, every universe that lives in it gets
-  // its file resolved again (and the active one reloaded if it came back
-  // empty); without it, only the active universe's own file is rechecked.
+  return readFileAccess();
+}
+
+/**
+ * After the browser has answered: resolve again whatever it allowed. With the
+ * folder back, every universe that lives in it gets its file resolved again
+ * (and the active one reloaded if it came back empty); without it, only the
+ * active universe's own file is rechecked. Asks for nothing, so it need not
+ * run in the click, and the modal doesn't hold its "waiting for your browser"
+ * button on it.
+ */
+export async function reconnectAfterGrant() {
+  const backend = await loadBackend();
+  const universe = backend.getActiveUniverse?.() || null;
+  const folderHandle = await getWorkspaceHandle().catch(() => null);
   const folderNow = isBrowserHandle(folderHandle) ? await checkWorkspacePermission() : null;
   try {
     if (folderNow === 'granted') {
@@ -149,8 +162,13 @@ export async function grantFileAccess() {
   } catch (error) {
     console.warn('[FileAccess] Reconnect after grant failed:', error);
   }
-
   return readFileAccess();
+}
+
+/** Both: ask, then reconnect. @returns the state afterwards */
+export async function grantFileAccess() {
+  await askForFileAccess();
+  return reconnectAfterGrant();
 }
 
 /**

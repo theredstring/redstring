@@ -6,7 +6,7 @@ import PanelIconButton from '../shared/PanelIconButton.jsx';
 import { useTheme } from '../../hooks/useTheme.js';
 
 /**
- * Let Redstring back into the files the browser locked.
+ * Reconnect the files the browser locked.
  *
  * On the web, the browser takes file access back whenever Redstring's last tab
  * closes. The handles are still saved, so nothing has to be picked again, but
@@ -42,6 +42,8 @@ const FileAccessModal = ({
 }) => {
   const theme = useTheme();
   const [busy, setBusy] = useState(false);
+  // The browser has answered and the rest is Redstring's own work.
+  const [answered, setAnswered] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [showDetails, setShowDetails] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1200));
@@ -106,13 +108,15 @@ const FileAccessModal = ({
   const grant = async () => {
     if (busy) return;
     setBusy(true);
+    setAnswered(false);
     setActionError(null);
     try {
-      await onGrant?.();
+      await onGrant?.({ answered: () => setAnswered(true) });
     } catch (err) {
       setActionError(err?.message || 'Access couldn’t be restored.');
     } finally {
       setBusy(false);
+      setAnswered(false);
     }
   };
 
@@ -137,7 +141,9 @@ const FileAccessModal = ({
       const secondStep = pending.length === 1 && entries.length > 1;
       return {
         icon: Key,
-        label: busy ? 'Waiting for your browser…' : secondStep ? `Allow ${pending[0].name}` : 'Allow access',
+        label: busy
+          ? (answered ? 'Loading…' : 'Waiting for your browser…')
+          : secondStep ? `Allow ${pending[0].name}` : 'Allow access',
         onClick: grant,
         disabled: busy
       };
@@ -235,7 +241,7 @@ const FileAccessModal = ({
           <div ref={contentRef} style={{ margin: 'auto 0', width: '100%' }}>
             <div style={{ textAlign: 'center', marginBottom: 16 }}>
               <h2 style={text(isCompact ? '1.2rem' : '1.45rem', { margin: '0 0 8px 0', color: theme.canvas.brandText, fontWeight: 600 })}>
-                {loaded ? 'Let Redstring back into your files' : `Reopen ${universeName}`}
+                {loaded ? 'Reconnect Files' : `Reopen ${universeName}`}
               </h2>
               <p style={text(isCompact ? '0.8rem' : '0.88rem', { margin: 0, opacity: 0.8, lineHeight: 1.45 })}>
                 Your browser locks Redstring out of your files whenever it closes.

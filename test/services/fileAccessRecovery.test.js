@@ -56,6 +56,7 @@ vi.mock('../../src/services/fileHandlePersistence.js', () => ({
 
 const {
   readFileAccess,
+  askForFileAccess,
   grantFileAccess,
   fileAccessNeeded,
   activeLoadBlockedByFileAccess
@@ -95,6 +96,12 @@ describe('fileAccessRecovery', () => {
     const after = await grantFileAccess();
     expect(calls).toEqual(['reconnect:folder']);
     expect(fileAccessNeeded(after)).toBe(false);
+  });
+
+  it('asking only asks: reconnecting waits until the browser has answered', async () => {
+    const asked = await askForFileAccess();
+    expect(calls).toEqual(['request:folder']);
+    expect(fileAccessNeeded(asked)).toBe(false);
   });
 
   it('treats a locked local-first file as the reason the load failed', async () => {
