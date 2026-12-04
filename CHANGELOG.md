@@ -4,15 +4,21 @@ All notable changes to Redstring are documented in this file. Logs should be bri
 
 Versions before 0.1.0-alpha were never released. They are numbered after the fact to mark milestones in development.
 
-## [1.0.2] - 2026-12-03
+## [1.0.2] - 2026-12-04
 
 ### Removed
 - **The Download App pill** at the bottom of the canvas. Onboarding offers the apps now.
+- **Start Without It** on the loading screen. It never worked.
 
 ### Fixed
+- **Universes linked to files never loaded after a reload in the browser** while a workspace folder was linked. Now a locked file asks for access instead.
+- **New from Local File didn't put the file in the workspace folder.** It asks for the folder when you click Create.
 - **A universe linked to a file could load forever in the browser** when the browser stopped answering for the file, and unlinking the file didn't end it. The load now stops after 20 seconds and says why, nothing changed. Unlinking opens the universe from what is left.
 - **A second finger took over a panel's resize bar**, and lifting it ended the drag the first finger was holding.
 - **Open buttons for outside pages could do nothing** in iPhone and iPad browsers: the Privacy Policy and the app downloads.
+
+### Security
+- Patched **GHSA-ghv9-86vm-4v8m**, **GHSA-m6qr-m48x-3xhh** (cross-spawn) and **GHSA-hrxw-jjj6-2g2j** (DOMPurify).
 
 ## [1.0.1] - 2026-11-25
 
