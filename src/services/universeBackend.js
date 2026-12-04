@@ -1519,45 +1519,27 @@ class UniverseBackend {
            * So the ceiling is back, doing only (1). When it fires, init walks
            * on and the read continues, but nothing claims the universe has
            * arrived: `isUniverseLoading` stays true and the loading screen
-           * stays up. Only the user's own "Start without it" opens the canvas
-           * early, because only the user can decide that.
+           * stays up until the read lands or fails.
            *
            * The load promise is created ONCE and reused by the continuation
            * below. The old path issued a second, redundant read of the same
            * multi-megabyte file.
            */
           const INIT_UNBLOCK_MS = 5000;
-          const ABANDONED = Symbol('LOAD_WAIT_ABANDONED');
           const STILL_RUNNING = Symbol('LOAD_STILL_RUNNING');
-          let abandonWait = null;
-          const abandonedByUser = new Promise((resolve) => { abandonWait = () => resolve(ABANDONED); });
-          const onStopWaiting = () => abandonWait?.();
-          if (typeof window !== 'undefined') {
-            window.addEventListener('redstring:stop-waiting-for-universe', onStopWaiting);
-          }
 
           const loadPromise = this.loadUniverseData(activeUniverse, { allowPermissionPrompt: false });
           const timedResult = await Promise.race([
             loadPromise,
-            abandonedByUser,
             new Promise((resolve) => setTimeout(() => resolve(STILL_RUNNING), INIT_UNBLOCK_MS))
           ]);
-          if (typeof window !== 'undefined') {
-            window.removeEventListener('redstring:stop-waiting-for-universe', onStopWaiting);
-          }
           bootTiming.step('universe', timedResult === STILL_RUNNING
             ? `still reading after ${INIT_UNBLOCK_MS}ms, continues in background`
-            : timedResult === ABANDONED ? 'user stopped waiting' : undefined);
+            : undefined);
 
-          if (timedResult === ABANDONED || timedResult === STILL_RUNNING) {
-            if (timedResult === ABANDONED) {
-              // The user asked to stop waiting. Only now does the canvas open.
-              umWarn('[UniverseBackend] User chose to stop waiting; the load continues in the background');
-              this.storeOperations?.setUniverseLoaded(true, true);
-            } else {
-              // Init walks on; the loading screen stays up until the read lands.
-              umWarn(`[UniverseBackend] Universe read still running after ${INIT_UNBLOCK_MS}ms; continuing init while it finishes`);
-            }
+          if (timedResult === STILL_RUNNING) {
+            // Init walks on; the loading screen stays up until the read lands.
+            umWarn(`[UniverseBackend] Universe read still running after ${INIT_UNBLOCK_MS}ms; continuing init while it finishes`);
 
             // CRITICAL: Track background load to cancel if needed
             const bgLoadId = Date.now();

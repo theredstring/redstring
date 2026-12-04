@@ -7,7 +7,8 @@
  * was seconds away — and if the user accepted the invitation, the arriving
  * universe was discarded to protect their edits.
  *
- * So the two things worth pinning are that nothing decides for the user, and
+ * So the things worth pinning are that the screen never ends the wait itself
+ * or offers to (Start Without It opened an empty canvas and was removed), and
  * that a fast load is not cluttered by the apparatus built for a slow one.
  */
 import React from 'react';
@@ -33,53 +34,12 @@ describe('UniverseLoadingScreen', () => {
     expect(screen.getByText('Preparing your universe…')).toBeTruthy();
   });
 
-  it('offers no escape hatch while the wait is still ordinary', async () => {
+  it('has no button to stop waiting, however long it runs', async () => {
     render(<UniverseLoadingScreen universeName="Chloroplast" />);
-    await advance(3000);
-    expect(screen.queryByText('Start Without It')).toBeNull();
-  });
-
-  it('offers one once waiting has gone on long enough to worry', async () => {
-    render(<UniverseLoadingScreen universeName="Chloroplast" />);
-    await advance(6500);
-    expect(screen.getByText('Start Without It')).toBeTruthy();
-  });
-
-  it('never ends the wait on its own, however long it runs', async () => {
-    const onStopWaiting = vi.fn();
-    render(<UniverseLoadingScreen universeName="Chloroplast" onStopWaiting={onStopWaiting} />);
-
-    // Well past every threshold, and past the five seconds that used to decide.
     await advance(60000);
-
-    expect(onStopWaiting).not.toHaveBeenCalled();
+    expect(screen.queryByText('Start Without It')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
     expect(screen.getByText('Loading Chloroplast')).toBeTruthy();
-  });
-
-  it('ends the wait only when the user asks', async () => {
-    const onStopWaiting = vi.fn();
-    render(<UniverseLoadingScreen universeName="Chloroplast" onStopWaiting={onStopWaiting} />);
-    await advance(6500);
-
-    await act(async () => { screen.getByText('Start Without It').click(); });
-    expect(onStopWaiting).toHaveBeenCalledTimes(1);
-  });
-
-  it('tells the backend to stop waiting when no handler is supplied', async () => {
-    const heard = vi.fn();
-    window.addEventListener('redstring:stop-waiting-for-universe', heard);
-    render(<UniverseLoadingScreen universeName="Chloroplast" />);
-    await advance(6500);
-
-    await act(async () => { screen.getByText('Start Without It').click(); });
-    expect(heard).toHaveBeenCalledTimes(1);
-    window.removeEventListener('redstring:stop-waiting-for-universe', heard);
-  });
-
-  it('says the load continues, so stopping the wait does not read as cancelling it', async () => {
-    render(<UniverseLoadingScreen universeName="Chloroplast" />);
-    await advance(6500);
-    expect(screen.getByText('It will still load in the background.')).toBeTruthy();
   });
 
   it('counts the seconds once waiting is worth remarking on', async () => {
