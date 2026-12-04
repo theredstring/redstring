@@ -205,3 +205,56 @@ describe('a folder or file the browser stopped answering for', () => {
     await expect(via).resolves.toMatchObject({ name: 'Blingy.redstring', throughFolder: true });
   });
 });
+
+describe('opening a universe from a local file', () => {
+  beforeEach(() => forgetUnansweredPermissions());
+
+  it('picks the file with its handle where the browser can give one', async () => {
+    const { pickUniverseFileToOpen } = await import('../../src/utils/fileAccessAdapter.js');
+    const handle = picked('Gumshoo.redstring', 'granted');
+    window.showOpenFilePicker = vi.fn(async () => [handle]);
+    window.showSaveFilePicker = vi.fn();
+    try {
+      const result = await pickUniverseFileToOpen();
+      expect(result.handle).toBe(handle);
+      expect(result.file).toEqual({ size: 1 });
+    } finally {
+      delete window.showOpenFilePicker;
+      delete window.showSaveFilePicker;
+    }
+  });
+
+  it('a cancelled picker opens nothing', async () => {
+    const { pickUniverseFileToOpen } = await import('../../src/utils/fileAccessAdapter.js');
+    window.showOpenFilePicker = vi.fn(async () => { throw Object.assign(new Error('x'), { name: 'AbortError' }); });
+    window.showSaveFilePicker = vi.fn();
+    try {
+      await expect(pickUniverseFileToOpen()).resolves.toBeNull();
+    } finally {
+      delete window.showOpenFilePicker;
+      delete window.showSaveFilePicker;
+    }
+  });
+
+  it('the save straight after opening leaves the file alone and asks for nothing', async () => {
+    const file = picked('Gumshoo.redstring', 'granted');
+    const { backend, universe } = makeBackend(null);
+    backend.fileHandles = new Map();
+    universe.localFile.hadFileHandle = true;
+    backend.storeOperations = { getState: () => ({ graphs: new Map(), nodePrototypes: new Map(), edges: new Map() }) };
+    backend._isLoadInFlight = () => false;
+    backend.requiresPrimarySelection = () => false;
+    backend.updateUniverse = vi.fn(async () => {});
+    backend.saveActiveUniverse = vi.fn(async () => {});
+    backend.saveToLinkedLocalFile = vi.fn(async () => ({ fileName: file.name }));
+    const { writeFile } = await import('../../src/utils/fileAccessAdapter.js');
+    writeFile.mockClear();
+
+    await backend.forceSave('adam-druid', undefined, { skipGit: true, skipLocal: true }).catch(() => {});
+    expect(backend.saveToLinkedLocalFile).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(backend.updateUniverse).not.toHaveBeenCalledWith('adam-druid', expect.objectContaining({
+      localFile: expect.objectContaining({ fileHandleStatus: 'needs_reconnect' }),
+    }));
+  });
+});

@@ -7,7 +7,7 @@ import { pillRow, slotLayout } from './shared/slotLayout.js';
 import PanelIconButton from '../shared/PanelIconButton.jsx';
 import SourceOfTruthPill from './shared/SourceOfTruthPill.jsx';
 import { isCapacitor } from '../../utils/capacitorAdapter.js';
-import { hasFileSystemAccess, isElectron } from '../../utils/fileAccessAdapter.js';
+import { hasFileSystemAccess, isElectron, pickUniverseFileToOpen } from '../../utils/fileAccessAdapter.js';
 import { showContextMenuForElement } from '../GlobalContextMenu.jsx';
 import { showNotice } from '../shared/appDialogs.js';
 import { buildSharedLink, isInstalledApp, openInApp } from '../../services/sharedLink.js';
@@ -208,17 +208,13 @@ const UniversesList = ({
     }
   };
 
-  const triggerLocalFilePicker = () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.redstring';
-    input.onchange = async (e) => {
-      const file = e.target.files[0];
-      if (file && onLoadFromLocal) {
-        onLoadFromLocal(file);
-      }
-    };
-    input.click();
+  const triggerLocalFilePicker = async () => {
+    try {
+      const picked = await pickUniverseFileToOpen();
+      if (picked && onLoadFromLocal) onLoadFromLocal(picked.file, picked.handle);
+    } catch (e) {
+      console.error('[UniversesList] Could not open the file picker:', e);
+    }
   };
 
   const handleLoadFromLocalClick = () => {

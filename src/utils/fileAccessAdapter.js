@@ -18,6 +18,7 @@
 import {
   isCapacitor,
   isCapacitorHandle,
+  usesPathHandles,
   makeCapacitorHandle,
   parseCapacitorHandle,
   universeFileHandle,
@@ -98,6 +99,39 @@ export const pickFile = async (options = {}) => {
   } else {
     throw new Error('File System Access API not available. Use Electron build or modern browser.');
   }
+};
+
+/**
+ * A .redstring file to open as a new universe, as `{ file, handle }`, or null
+ * when the picker is cancelled.
+ *
+ * Where the browser has the File System Access API, the picker hands back the
+ * file's handle as well, so the universe made from it can save back into it.
+ * A plain file input gives only the file's contents: the universe was linked to
+ * a name it could never write to, and asked for file access straight after
+ * opening. Electron and mobile keep the input (Electron reads `file.path`).
+ */
+export const pickUniverseFileToOpen = async () => {
+  if (!usesPathHandles() && hasFileSystemAccess()) {
+    try {
+      const handle = await pickFile();
+      return { file: await handle.getFile(), handle };
+    } catch (error) {
+      if (error?.name === 'AbortError') return null;
+      throw error;
+    }
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.redstring';
+    input.onchange = (e) => {
+      const file = e.target.files?.[0];
+      resolve(file ? { file, handle: null } : null);
+    };
+    input.addEventListener('cancel', () => resolve(null));
+    input.click();
+  });
 };
 
 /**

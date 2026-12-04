@@ -7675,6 +7675,9 @@ class UniverseBackend {
     let hasLocalFileEnabled = localConfig?.enabled !== false;
     let hasLocalFile = hasLocalFileEnabled && hasLocalHandle;
     const skipGit = options?.skipGit === true;
+    // The store was just read from the linked file (opening or linking one):
+    // the file already holds it, so writing it back would only rewrite it.
+    const skipLocal = options?.skipLocal === true;
     const hasGitRepo = universe.raw?.gitRepo?.enabled && (universe.raw?.gitRepo?.linkedRepo || universe.gitRepo?.linkedRepo);
     const sourceOfTruth = universe.sourceOfTruth || 'browser';
 
@@ -7685,7 +7688,7 @@ class UniverseBackend {
       localFilePath: universe.raw?.localFile?.path
     });
 
-    if (hasLocalFileEnabled && !hasLocalHandle && localConfig?.hadFileHandle) {
+    if (!skipLocal && hasLocalFileEnabled && !hasLocalHandle && localConfig?.hadFileHandle) {
       umWarn(`[UniverseBackend] Local file handle missing for ${universeSlug}; marking as needs reconnection`);
       try {
         await this.updateUniverse(universeSlug, {
@@ -7716,7 +7719,9 @@ class UniverseBackend {
       let hasAnySuccess = false;
 
       // Save to local file if enabled and has handle
-      if (hasLocalFile && !!this.fileHandles.get(universeSlug)) {
+      if (skipLocal) {
+        umLog('[UniverseBackend] Local file already holds this state; not rewriting it');
+      } else if (hasLocalFile && !!this.fileHandles.get(universeSlug)) {
         umLog(`[UniverseBackend] Saving to local file`);
         try {
           const result = await this.saveToLinkedLocalFile(universeSlug, storeState);

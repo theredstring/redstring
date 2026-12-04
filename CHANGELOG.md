@@ -17,6 +17,7 @@ Versions before 0.1.0-alpha were never released. They are numbered after the fac
 - **The workspace folder couldn't be allowed again when the browser had stopped answering for it.** Nothing happened until the folder was removed and linked again. Allow access now has you choose the folder again.
 - **An autosave could raise the browser's file prompt** for a universe you weren't opening. Saves no longer ask.
 - **New from Local File didn't put the file in the workspace folder.** It asks for the folder when you click Create.
+- **A universe opened with Load from Local File asked for file access right after opening** in the browser, and couldn't save back into its file. Opening no longer rewrites the file either.
 - **A second finger took over a panel's resize bar**, and lifting it ended the drag the first finger was holding.
 - **Open buttons for outside pages could do nothing** in iPhone and iPad browsers: the Privacy Policy and the app downloads.
 

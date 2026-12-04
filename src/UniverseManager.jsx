@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 
 import universeManagerService, { STORAGE_TYPES } from './services/universeManagerService.js';
-import { isElectron, pickFile, pickSaveLocation, readFileBytes, writeFile } from './utils/fileAccessAdapter.js';
+import { isElectron, pickFile, pickSaveLocation, pickUniverseFileToOpen, readFileBytes, writeFile } from './utils/fileAccessAdapter.js';
 import { parseRedstringBytes, isBlankBytes } from './formats/universeBytes.js';
 import { isCapacitor, usesPathHandles, usesDeviceFlowAuth, universeFileHandle } from './utils/capacitorAdapter.js';
 import { HEADER_HEIGHT } from './constants.js';
@@ -163,6 +163,30 @@ function computeStoreMetrics(storeState) {
     nodeCount,
     edgeCount
   };
+}
+
+/**
+ * A browser file handle picked to open, ready to save into. A file in the
+ * allowed workspace folder is reached through the folder, which needs no
+ * prompt (a folder's grant does not reach a handle picked on its own).
+ * Otherwise write access is asked for here, on the click that opens the file.
+ * Turned down, the handle is kept: the first save waits for Allow access.
+ */
+async function writableHandleFor(handle) {
+  if (!handle) return null;
+  try {
+    const { fileThroughWorkspace } = await import('./services/workspaceFolderService.js');
+    const viaFolder = await fileThroughWorkspace(handle);
+    if (viaFolder) return viaFolder;
+  } catch { /* no folder: ask for the file */ }
+  try {
+    if ((await handle.queryPermission?.({ mode: 'readwrite' })) !== 'granted') {
+      await handle.requestPermission?.({ mode: 'readwrite' });
+    }
+  } catch (error) {
+    umWarn('Write access to the opened file was not given:', error?.message || error);
+  }
+  return handle;
 }
 
 function resolveFileDisplayPath(fileHandle, file) {
@@ -1138,7 +1162,7 @@ const UniverseManager = ({ variant = 'panel', onRequestClose }) => {
     });
   };
 
-  const handleLoadFromLocal = async (file) => {
+  const handleLoadFromLocal = async (file, pickedHandle = null) => {
     try {
       setLoading(true);
       const fileName = file.name.replace('.redstring', '');
@@ -1184,6 +1208,8 @@ const UniverseManager = ({ variant = 'panel', onRequestClose }) => {
         },
         onConfirm: async (universeName) => {
           try {
+            // First, while this click still lets the browser ask.
+            const browserHandle = await writableHandleFor(pickedHandle);
             setLoading(true);
 
             // Create the universe first and get the resulting slug
@@ -1203,13 +1229,15 @@ const UniverseManager = ({ variant = 'panel', onRequestClose }) => {
             // Switch to the new universe before loading data
             await universeBackend.switchActiveUniverse(createdSlug);
 
-            // Build a fileHandle for Electron (the file path) or use null for browser.
-            // iOS/Android: the copy lives in the app's own Universes folder, under
-            // the handle createUniverse already linked. Null here unlinked it and
-            // left a bare file name, which read back as "Local file not found".
+            // Electron: the file path. iOS/Android: the copy lives in the app's
+            // own Universes folder, under the handle createUniverse already
+            // linked (null here unlinked it, and it read back as "Local file
+            // not found"). Browser: the picked handle, made writable above;
+            // with no handle the universe had nothing to save into and asked
+            // for file access straight after opening.
             const fileHandle = isElectron() && file.path
               ? file.path
-              : (isCapacitor() ? universeFileHandle(createdSlug) : null);
+              : (isCapacitor() ? universeFileHandle(createdSlug) : browserHandle);
             const displayPath = isElectron() && file.path ? file.path : file.name;
 
             // Use the same proven path as "Link Existing File"
@@ -3198,7 +3226,8 @@ const UniverseManager = ({ variant = 'panel', onRequestClose }) => {
       await universeBackend.linkLocalFileToUniverse(slug, linkPath, { displayPath });
 
       try {
-        await universeManagerService.forceSave(slug, { skipGit: true });
+        // The browser copy only: the file was just read, so it holds this already.
+        await universeManagerService.forceSave(slug, { skipGit: true, skipLocal: true });
         umLog('[UniverseManager] Saved linked file data to persistent storage');
       } catch (saveErr) {
         umWarn('[UniverseManager] Failed to save after linking new file:', saveErr);
@@ -3634,28 +3663,22 @@ const UniverseManager = ({ variant = 'panel', onRequestClose }) => {
 
   const handleSwapLocalFile = async (slug) => {
     try {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = '.redstring';
-      input.onchange = async (e) => {
-        const file = e.target.files?.[0];
-        if (file) {
-          try {
-            setLoading(true);
-            // First, unlink the old file (this saves it)
-            await universeManagerService.removeLocalFile(slug);
-            // Then load the new file
-            await handleLoadFromLocal(file);
-            setSyncStatus({ type: 'success', message: 'Local file swapped successfully' });
-          } catch (err) {
-            umError('[UniverseManager] Swap failed:', err);
-            setError(`Failed to swap file: ${err.message}`);
-          } finally {
-            setLoading(false);
-          }
+      const picked = await pickUniverseFileToOpen();
+      if (picked) {
+        try {
+          setLoading(true);
+          // First, unlink the old file (this saves it)
+          await universeManagerService.removeLocalFile(slug);
+          // Then load the new file
+          await handleLoadFromLocal(picked.file, picked.handle);
+          setSyncStatus({ type: 'success', message: 'Local file swapped successfully' });
+        } catch (err) {
+          umError('[UniverseManager] Swap failed:', err);
+          setError(`Failed to swap file: ${err.message}`);
+        } finally {
+          setLoading(false);
         }
-      };
-      input.click();
+      }
     } catch (err) {
       umError('[UniverseManager] Swap file failed:', err);
       setError(`Failed to swap file: ${err.message}`);
