@@ -43,6 +43,7 @@ const backend = {
 vi.mock('../../src/services/universeBackend.js', () => ({ default: backend }));
 vi.mock('../../src/services/workspaceFolderService.js', () => ({
   getWorkspaceHandle: async () => folderHandle,
+  saveWorkspaceHandle: async () => {},
   checkWorkspacePermission: async () => perms.folder,
   requestWorkspacePermission: async () => folderHandle.requestPermission(),
   fileThroughWorkspace: async (h) =>
@@ -106,5 +107,30 @@ describe('fileAccessRecovery', () => {
 
   it('treats a locked local-first file as the reason the load failed', async () => {
     expect(await activeLoadBlockedByFileAccess()).toBe(true);
+  });
+});
+
+describe('a workspace folder the browser stopped answering for', () => {
+  it('is chosen again rather than asked, since asking on it never answers', async () => {
+    const { queryPermissionWithin, forgetUnansweredPermissions } = await import('../../src/utils/answerWithin.js');
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const silent = { kind: 'directory', name: 'Redstring', queryPermission: () => new Promise(() => {}) };
+    const q = queryPermissionWithin(silent, 'readwrite', 2000, 'the workspace folder permission');
+    await vi.advanceTimersByTimeAsync(2000);
+    await q;
+    vi.useRealTimers();
+
+    const fresh = makeHandle('folder', 'Redstring');
+    window.showDirectoryPicker = vi.fn(async () => { calls.push('pick:folder'); return fresh; });
+
+    const access = await readFileAccess();
+    expect(access.folder).toMatchObject({ state: 'prompt', unresponsive: true });
+
+    await askForFileAccess();
+    expect(calls).toContain('pick:folder');
+    expect(calls).not.toContain('request:folder');
+    forgetUnansweredPermissions();
+    delete window.showDirectoryPicker;
   });
 });

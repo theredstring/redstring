@@ -188,3 +188,20 @@ describe('the backend', () => {
     expect(writeFile.mock.calls[0][0]).toMatchObject({ throughFolder: true });
   });
 });
+
+describe('a folder or file the browser stopped answering for', () => {
+  beforeEach(() => { vi.useFakeTimers(); forgetUnansweredPermissions(); });
+  afterEach(() => vi.useRealTimers());
+
+  it('a file whose handle went silent is still found in the folder by name', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const dir = folder({ holds: [] });
+    dir.resolve = vi.fn(never);
+    await link(dir);
+    const file = { ...picked('Blingy.redstring'), queryPermission: vi.fn(never) };
+
+    const via = fileThroughWorkspace(file);
+    await vi.advanceTimersByTimeAsync(3000);
+    await expect(via).resolves.toMatchObject({ name: 'Blingy.redstring', throughFolder: true });
+  });
+});

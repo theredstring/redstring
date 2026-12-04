@@ -53,6 +53,16 @@ const unanswered = new Map();
 const REMEMBER_MS = 60000;
 const keyOf = (handle) => `${handle?.kind || 'handle'}:${handle?.name || ''}`;
 
+/**
+ * Whether the browser went without answering for this handle in the last
+ * minute. Such a handle can't be asked either: a request on it waits forever
+ * with no prompt shown, so the only way back is to pick it again.
+ */
+export const wasUnanswered = (handle) => {
+  const at = unanswered.get(keyOf(handle));
+  return !!at && Date.now() - at < REMEMBER_MS;
+};
+
 /** After a click asked for access, every handle gets asked properly again. */
 export const forgetUnansweredPermissions = () => unanswered.clear();
 

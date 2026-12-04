@@ -139,11 +139,13 @@ const FileAccessModal = ({
       // The second click, when the browser granted the folder but still wants
       // its own answer for the file: name the one thing left.
       const secondStep = pending.length === 1 && entries.length > 1;
+      // The browser stopped answering for the folder: it is chosen again.
+      const chooseFolder = !!(folder?.unresponsive && folder.state !== 'granted');
       return {
-        icon: Key,
+        icon: chooseFolder ? Folder : Key,
         label: busy
           ? (answered ? 'Loading…' : 'Waiting for your browser…')
-          : secondStep ? `Allow ${pending[0].name}` : 'Allow access',
+          : chooseFolder ? `Choose ${folder.name}` : secondStep ? `Allow ${pending[0].name}` : 'Allow access',
         onClick: grant,
         disabled: busy
       };

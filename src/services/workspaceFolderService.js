@@ -406,7 +406,11 @@ export async function workspacePathOf(fileHandle) {
         if (!dirHandle || typeof dirHandle.resolve !== 'function') return null;
         const parts = await answerWithin(dirHandle.resolve(fileHandle), 3000, `where ${fileHandle.name} is`);
         return Array.isArray(parts) && parts.length > 0 ? parts : null;
-    } catch {
+    } catch (error) {
+        // Unanswered isn't "not in the folder": the browser had stopped
+        // answering for that file's handle altogether. Look for it by name at
+        // the top of the folder, where Redstring keeps its universes.
+        if (error?.name === 'NoAnswerError' && fileHandle.name) return [fileHandle.name];
         return null;
     }
 }

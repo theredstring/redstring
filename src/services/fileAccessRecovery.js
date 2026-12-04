@@ -14,10 +14,12 @@
 
 import {
   getWorkspaceHandle,
+  saveWorkspaceHandle,
   checkWorkspacePermission,
   requestWorkspacePermission,
   fileThroughWorkspace
 } from './workspaceFolderService.js';
+import { wasUnanswered, forgetUnansweredPermissions } from '../utils/answerWithin.js';
 import {
   checkFileHandlePermission,
   requestFileHandlePermission,
@@ -65,7 +67,10 @@ export async function readFileAccess() {
 
   const folderHandle = await getWorkspaceHandle().catch(() => null);
   if (isBrowserHandle(folderHandle)) {
-    access.folder = { name: folderHandle.name, state: await checkWorkspacePermission() };
+    const state = await checkWorkspacePermission();
+    access.folder = { name: folderHandle.name, state };
+    // The browser never answered for it: it has to be chosen again.
+    if (state !== 'granted' && wasUnanswered(folderHandle)) access.folder.unresponsive = true;
   }
 
   if (universe?.localFile?.enabled) {
@@ -122,7 +127,15 @@ export async function askForFileAccess() {
 
   const folderHandle = await getWorkspaceHandle().catch(() => null);
   if (isBrowserHandle(folderHandle) && (await checkWorkspacePermission()) !== 'granted') {
-    await requestWorkspacePermission();
+    if (wasUnanswered(folderHandle)) {
+      // A folder the browser has stopped answering for: asking on it waits
+      // forever with no prompt (seen on redstring.io; removing the folder and
+      // linking it again was the only way out). Choosing it again gives a
+      // fresh handle that does answer.
+      await chooseWorkspaceFolderAgain(folderHandle);
+    } else {
+      await requestWorkspacePermission();
+    }
   }
 
   if (universe?.localFile?.enabled) {
@@ -138,6 +151,20 @@ export async function askForFileAccess() {
   }
 
   return readFileAccess();
+}
+
+async function chooseWorkspaceFolderAgain(previous) {
+  if (typeof window === 'undefined' || typeof window.showDirectoryPicker !== 'function') return;
+  try {
+    const handle = await window.showDirectoryPicker({ mode: 'readwrite', id: 'redstring-workspace', startIn: 'documents' });
+    forgetUnansweredPermissions();
+    await saveWorkspaceHandle(handle);
+    if (previous?.name && handle.name !== previous.name) {
+      console.warn(`[FileAccess] Workspace folder changed from ${previous.name} to ${handle.name}`);
+    }
+  } catch (error) {
+    if (error?.name !== 'AbortError') console.warn('[FileAccess] Choosing the workspace folder failed:', error);
+  }
 }
 
 /**
