@@ -399,7 +399,7 @@ export async function uploadCloudCopy({ slug, name, text, etag = null }) {
   if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
   const headers = { 'Content-Type': 'application/octet-stream', 'X-Redstring-Name': encodeURIComponent(String(name || slug).slice(0, 200)) };
   if (etag) headers['If-Match'] = etag;
-  const res = await request(`/v1/universes/${slug}`, { method: 'PUT', body: new Blob([text], { type: 'application/octet-stream' }), headers, raw: true });
+  const res = await request(`/v1/universes/${slug}`, { method: 'PUT', body: String(text), headers, raw: true });
   const data = await res.json();
   refreshAccount();
   return { universe: data.universe, etag: res.headers.get('ETag') };
