@@ -58,6 +58,38 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     useAccountStore.setState({ status: 'idle', me: null, config: null, notice: null, busy: null });
   });
 
+  async function signInAs(provider, who) {
+    await accounts.startSignIn(provider, { from: 'settings' });
+    const result = await accounts.completeSignIn(await browseSignIn(lastOpened(), who));
+    expect(result.ok).toBe(true);
+  }
+
+  it('links GitHub to a Google account from the signed-in app, then unlinks it', async () => {
+    // Clear out any GitHub-only account for Bob, and start Bob's Google account fresh.
+    await signInAs('github', 'as-bob');
+    await accounts.deleteAccount();
+    await signInAs('google', 'as-bob');
+    await accounts.deleteAccount();
+    await signInAs('google', 'as-bob');
+
+    await accounts.linkProvider('github');
+    const back = await browseSignIn(lastOpened(), 'as-bob');
+    expect(back).toContain('rs_linked=github');
+    const result = await accounts.completeSignIn(back);
+    expect(result).toMatchObject({ ok: true, linked: 'github' });
+    expect(useAccountStore.getState().me.identities.map((i) => i.provider).sort()).toEqual(['github', 'google']);
+
+    // GitHub now signs in to the same account.
+    const id = useAccountStore.getState().me.user.id;
+    await accounts.signOut();
+    await signInAs('github', 'as-bob');
+    expect(useAccountStore.getState().me.user.id).toBe(id);
+
+    await accounts.unlinkProvider('google');
+    expect(useAccountStore.getState().me.identities.map((i) => i.provider)).toEqual(['github']);
+    await accounts.deleteAccount();
+  });
+
   it('signs in with GitHub, sees the Free plan, and keeps one universe in the cloud', async () => {
     await accounts.startSignIn('github', { from: 'onboarding' });
     let back = await browseSignIn(lastOpened(), 'as-ada');

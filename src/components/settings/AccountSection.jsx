@@ -96,6 +96,7 @@ const AccountSection = () => {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [cloud, setCloud] = useState(null);
+  const [replaceSlug, setReplaceSlug] = useState(null);
 
   const enabled = accountsEnabled();
   const onError = useCallback((err) => setError(errorText(err)), []);
@@ -177,6 +178,13 @@ const AccountSection = () => {
     if (!activeUniverse) throw Object.assign(new Error('none'), { code: 'no_universe' });
     const text = JSON.stringify(exportToRedstring(useGraphStore.getState()));
     const existing = cloud?.find((u) => u.slug === activeSlug);
+    const activeName = activeUniverse.name || activeSlug;
+    // Two names can share a cloud spot ("My Map" and "my-map"): ask before replacing the other one.
+    if (existing?.name && existing.name !== activeName && replaceSlug !== activeSlug) {
+      setReplaceSlug(activeSlug);
+      return;
+    }
+    setReplaceSlug(null);
     await uploadCloudCopy({ slug: activeSlug, name: activeUniverse.name || activeSlug, text, etag: existing?.etag ? `"${existing.etag}"` : null });
     loadCloud();
   });
@@ -212,9 +220,13 @@ const AccountSection = () => {
       <div className="settings-section-subtitle">Redstring Cloud</div>
       <Row
         title="Upload the open universe"
-        description={activeUniverse ? `Keeps a copy of “${activeUniverse.name || activeUniverse.slug}” in your cloud storage.` : 'Open a universe first.'}
+        description={!activeUniverse
+          ? 'Open a universe first.'
+          : replaceSlug === activeSlug
+            ? `“${cloud?.find((u) => u.slug === activeSlug)?.name}” in your cloud uses the same spot. Upload again to replace it.`
+            : `Keeps a copy of “${activeUniverse.name || activeUniverse.slug}” in your cloud storage.`}
       >
-        {button(busy === 'upload' ? 'Uploading…' : 'Upload', uploadActive, { disabled: !activeUniverse || !!busy })}
+        {button(busy === 'upload' ? 'Uploading…' : replaceSlug === activeSlug ? 'Replace' : 'Upload', uploadActive, { disabled: !activeUniverse || !!busy })}
       </Row>
       {cloud && cloud.length === 0 && (
         <div className="settings-row-description">Nothing in the cloud yet.</div>

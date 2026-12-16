@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { __setAccountsUrlForTests } from '../../../src/services/accounts/accountsConfig.js';
 import {
-  startSignIn, completeSignIn, refreshAccount, signOut, pkceChallenge, cloudSlugFor,
+  startSignIn, completeSignIn, refreshAccount, signOut, pkceChallenge, cloudSlugFor, linkProvider,
   __resetAccountsForTests, SESSION_SECRET
 } from '../../../src/services/accounts/accountsClient.js';
 import useAccountStore from '../../../src/services/accounts/accountStore.js';
@@ -73,6 +73,32 @@ describe('signing in', () => {
     expect(result.ok).toBe(false);
     expect(result.error).toBe('state_mismatch');
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("doesn't let a stray return cancel the real sign-in", async () => {
+    await startSignIn('google');
+    const { state } = pendingState();
+    await completeSignIn(`https://x/#rs_login=${CODE}&rs_state=someoneelsesstate123`);
+    fetch.mockResolvedValueOnce(jsonResponse(200, { token: TOKEN, expires_at: 1 }))
+      .mockResolvedValueOnce(jsonResponse(200, me));
+    const result = await completeSignIn(`https://x/#rs_login=${CODE}&rs_state=${state}`);
+    expect(result.ok).toBe(true);
+  });
+
+  it('finishes a link with the signed-in session, never as a new sign-in', async () => {
+    await setSecret(SESSION_SECRET, TOKEN);
+    __resetAccountsForTests({ open: (url) => { opened.push(url); } });
+    fetch.mockResolvedValueOnce(jsonResponse(200, { ticket: `rst_${'d'.repeat(43)}` }));
+    await linkProvider('github');
+    const { state, verifier } = pendingState();
+    fetch.mockResolvedValueOnce(jsonResponse(200, me));
+    const result = await completeSignIn(`https://x/#rs_login=${CODE}&rs_state=${state}&rs_linked=github`);
+    expect(result.ok).toBe(true);
+    const [url, init] = fetch.mock.calls[1];
+    expect(url).toBe(`${BASE}/v1/auth/link/complete`);
+    expect(init.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(JSON.parse(init.body)).toEqual({ code: CODE, verifier });
+    expect(fetch.mock.calls.some(([u]) => u.endsWith('/auth/exchange'))).toBe(false);
   });
 
   it('drops a return when no sign-in is in flight', async () => {

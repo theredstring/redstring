@@ -66,6 +66,7 @@ export function describeAccountError(code) {
     case 'cancelled': return 'Sign-in was cancelled.';
     case 'link_expired': return 'That took too long. Try linking again.';
     case 'identity_in_use': return 'That account already signs in to a different Redstring account.';
+    case 'link_not_yours': return 'That link was started from a different Redstring account, so it was stopped.';
     case 'provider_already_linked': return 'This Redstring account already has one of those linked.';
     case 'state_mismatch':
     case 'invalid_response': return "The sign-in couldn't be checked, so it was stopped. Try again from Redstring.";

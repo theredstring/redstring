@@ -37,6 +37,7 @@ describe('preload surface', () => {
     expect(shape(api)).toEqual({
       isElectron: 'boolean',
       sharedLinks: ['onAvailable', 'take'],
+      accountLinks: ['onAvailable', 'take'],
       fileSystem: ['deleteFile', 'fileExists', 'folderExists', 'getPathParent', 'mkdir', 'pickFile', 'pickFolder', 'readFile', 'readFileBytes', 'saveAs', 'showItemInFolder', 'statFile', 'writeFile'],
       backups: ['clear', 'list', 'read', 'remove', 'reveal', 'snapshot', 'usage', 'write'],
       storage: ['clear', 'getAll', 'getItem', 'getPaths', 'removeItem', 'setAll', 'setItem'],

@@ -25,12 +25,15 @@ import { parseAccountReturn, parseBillingReturn, looksLikeAccountReturn, describ
 import useAccountStore from './accountStore.js';
 import { getSecret, setSecret, deleteSecret } from '../../utils/secureStore.js';
 import { isCapacitor } from '../../utils/capacitorAdapter.js';
+import { safeExternalHref } from '../../utils/safeUrl.js';
 
 export const SESSION_SECRET = 'account-session';
 const PENDING_KEY = 'redstring_account_pending';
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const TOKEN_SHAPE = /^rss_[A-Za-z0-9_-]{43}$/;
 const REQUEST_TIMEOUT_MS = 20000;
+// Universe files can be large and connections slow; these get much longer.
+const TRANSFER_TIMEOUT_MS = 10 * 60 * 1000;
 
 const isElectronApp = () => {
   try { return typeof window !== 'undefined' && window.electron?.isElectron === true; } catch { return false; }
@@ -132,7 +135,11 @@ async function openOutside(url) {
     if (opened === false) throw new Error('blocked_url');
     return;
   }
-  window.location.assign(url);
+  // Already limited to the accounts server and Stripe above; the shared
+  // sanitiser also keeps any non-http(s) scheme out of the navigation.
+  const href = safeExternalHref(url);
+  if (!href) throw new Error('blocked_url');
+  window.location.assign(safeExternalHref(href));
 }
 
 // ---------------------------------------------------------------------------
@@ -165,7 +172,7 @@ async function writeToken(token) {
   }
 }
 
-async function request(path, { method = 'GET', body, auth = true, headers = {}, raw = false } = {}) {
+async function request(path, { method = 'GET', body, auth = true, headers = {}, raw = false, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
   const base = getAccountsUrl();
   if (!base) throw new AccountError('accounts_disabled', 0);
   const init = { method, headers: { ...headers }, credentials: 'omit', cache: 'no-store', redirect: 'error' };
@@ -183,7 +190,7 @@ async function request(path, { method = 'GET', body, auth = true, headers = {}, 
     }
   }
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   if (controller) init.signal = controller.signal;
   let res;
   try {
@@ -298,25 +305,35 @@ export async function completeSignIn(returnedUrl) {
 async function finishSignIn(returnedUrl) {
   const parsed = parseAccountReturn(returnedUrl);
   if (!parsed) return { ok: false, error: 'invalid_response', from: null };
-  const pending = takePending();
-  closeInAppBrowser();
+  const pending = readPending();
   const from = pending?.from || null;
   // A return we didn't start, or one meant for a different attempt, is dropped
   // without being used: this is what stops a login code planted by someone
-  // else (login CSRF) from signing this app in to their account.
+  // else (login CSRF) from signing this app in to their account. The real
+  // attempt stays pending, so a stray link can't cancel it either.
   if (!pending || !parsed.state || parsed.state !== pending.state) {
     setNotice('error', describeAccountError('state_mismatch'));
     return { ok: false, error: 'state_mismatch', from };
   }
+  takePending();
+  closeInAppBrowser();
   if (parsed.kind === 'error') {
     if (parsed.error !== 'cancelled') setNotice('error', describeAccountError(parsed.error));
     return { ok: false, error: parsed.error, from };
   }
   if (pending.link) {
-    // Linking another provider: the existing session stays; nothing to exchange.
-    await refreshAccount();
-    setNotice('info', 'Linked.');
-    return { ok: true, from, linked: parsed.linked };
+    // Linking another provider: the existing session stays. The server holds
+    // the link until this signed-in app confirms it with the code and the
+    // verifier only this attempt has.
+    try {
+      const me = await request('/v1/auth/link/complete', { method: 'POST', body: { code: parsed.code, verifier: pending.verifier } });
+      useAccountStore.setState({ me, status: 'signed-in' });
+      setNotice('info', 'Linked.');
+      return { ok: true, from, linked: parsed.linked };
+    } catch (error) {
+      setNotice('error', describeAccountError(error.code));
+      return { ok: false, error: error.code, from };
+    }
   }
   try {
     const result = await request('/auth/exchange', {
@@ -399,7 +416,7 @@ export async function uploadCloudCopy({ slug, name, text, etag = null }) {
   if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
   const headers = { 'Content-Type': 'application/octet-stream', 'X-Redstring-Name': encodeURIComponent(String(name || slug).slice(0, 200)) };
   if (etag) headers['If-Match'] = etag;
-  const res = await request(`/v1/universes/${slug}`, { method: 'PUT', body: String(text), headers, raw: true });
+  const res = await request(`/v1/universes/${slug}`, { method: 'PUT', body: String(text), headers, raw: true, timeoutMs: TRANSFER_TIMEOUT_MS });
   const data = await res.json();
   refreshAccount();
   return { universe: data.universe, etag: res.headers.get('ETag') };
@@ -408,7 +425,7 @@ export async function uploadCloudCopy({ slug, name, text, etag = null }) {
 /** The text of a cloud copy, for opening as a new universe. */
 export async function downloadCloudCopy(slug) {
   if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
-  const res = await request(`/v1/universes/${slug}`, { raw: true });
+  const res = await request(`/v1/universes/${slug}`, { raw: true, timeoutMs: TRANSFER_TIMEOUT_MS });
   return { text: await res.text(), etag: res.headers.get('ETag') };
 }
 
