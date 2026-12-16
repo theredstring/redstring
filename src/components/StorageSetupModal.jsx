@@ -25,6 +25,8 @@ import universeManagerService from '../services/universeManagerService.js';
 import { openUniverseFile } from '../services/openUniverseFile.js';
 import { saveLinkedAsLocalFile, publishLinkedToRepo } from '../services/externalLinkDestinations.js';
 import ExternalLinkLoadModal from './modals/ExternalLinkLoadModal.jsx';
+import AccountStep from './onboarding/AccountStep.jsx';
+import { accountsEnabled } from '../services/accounts/accountsConfig.js';
 import { canOfferAppDownloads, DESKTOP_DOWNLOAD_URL, APP_STORE_URL, GOOGLE_PLAY_URL } from '../utils/appDownloads.js';
 import {
   fillGitSlot, addLocalFileSlot, resolveLocalFileHandle, openRepoUniverse,
@@ -75,6 +77,14 @@ const readWizardResumeStep = () => {
     ) {
       return 'git-connect';
     }
+    // Back from signing in to a Redstring account on the web.
+    if (
+      sessionStorage.getItem('redstring_onboarding_resume') === 'true' &&
+      sessionStorage.getItem('redstring_onboarding_step') === 'account' &&
+      accountsEnabled()
+    ) {
+      return 'account';
+    }
   } catch { /* ignore */ }
   return 'slots';
 };
@@ -124,10 +134,15 @@ const StorageSetupModal = ({
   // apps, or Continue on Web to the hub. Never in the apps themselves, which
   // are already installed. The platform doesn't change while the app runs.
   const [offerGetApp] = useState(() => !isElectron() && canOfferAppDownloads());
-  // Step: 'get-app' (browser only) | 'slots' (hub) | 'git-connect' | 'git-repo' | 'git-finishing'
+  // With a Redstring accounts server in this build, an optional account page
+  // comes next (first, in the apps). Without one, setup is as it always was.
+  const [offerAccount] = useState(accountsEnabled);
+  // Step: 'get-app' (browser only) | 'account' (accounts builds) | 'slots' (hub) | 'git-connect' | 'git-repo' | 'git-finishing'
   const [step, setStep] = useState(() => {
     const resume = readWizardResumeStep();
-    return resume === 'slots' && offerGetApp ? 'get-app' : resume;
+    if (resume !== 'slots') return resume;
+    if (offerGetApp) return 'get-app';
+    return offerAccount ? 'account' : 'slots';
   });
   const [gitIntent, setGitIntent] = useState(readResumeIntent);
   const afterConnectStep = gitIntent === 'open' ? 'git-open' : 'git-repo';
@@ -946,7 +961,7 @@ const StorageSetupModal = ({
       </div>
 
       <div style={{ marginTop: isCompactLayout ? '14px' : '18px', flexShrink: 0 }}>
-        {primaryCta({ label: 'Continue on Web', onClick: () => setStep('slots'), large: true })}
+        {primaryCta({ label: 'Continue on Web', onClick: () => setStep(offerAccount ? 'account' : 'slots'), large: true })}
       </div>
     </>
   );
@@ -954,10 +969,10 @@ const StorageSetupModal = ({
   const renderSlotsStep = () => (
     <>
       <style>{'@keyframes rs-onboarding-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }'}</style>
-      {offerGetApp && !anySlotFilled && backButton(() => setStep('get-app'))}
+      {(offerGetApp || offerAccount) && !anySlotFilled && backButton(() => setStep(offerAccount ? 'account' : 'get-app'))}
       {/* Header. In a browser the welcome is on Get the App, the page before. */}
       <div style={{ textAlign: 'center', marginBottom: isCompactLayout ? '18px' : '22px', flexShrink: 0 }}>
-        {!offerGetApp && (
+        {!offerGetApp && !offerAccount && (
           <h1 style={{
             margin: '0 0 6px 0',
             color: theme.canvas.brandText,
@@ -1528,8 +1543,37 @@ const StorageSetupModal = ({
     );
   };
 
+  // The optional account page. Leaving for Google or GitHub unloads the web
+  // app, so the resume flags bring this box back here on return.
+  const renderAccountStep = () => (
+    <AccountStep
+      theme={theme}
+      isCompactLayout={isCompactLayout}
+      hubCard={hubCard}
+      hubActions={hubActions}
+      hubButtonStyle={hubButtonStyle}
+      primaryCta={primaryCta}
+      backButton={offerGetApp ? backButton(() => setStep('get-app')) : null}
+      showWelcome={!offerGetApp}
+      onBeforeSignIn={() => {
+        if (isElectron() || isCapacitor()) return;
+        try {
+          sessionStorage.setItem('redstring_onboarding_resume', 'true');
+          sessionStorage.setItem('redstring_onboarding_step', 'account');
+        } catch { /* ignore */ }
+      }}
+      onContinue={() => {
+        try {
+          if (sessionStorage.getItem('redstring_onboarding_step') === 'account') clearWizardResumeFlags();
+        } catch { /* ignore */ }
+        setStep('slots');
+      }}
+    />
+  );
+
   const renderStep = () => {
     switch (step) {
+      case 'account': return renderAccountStep();
       case 'git-connect': return renderGitConnectStep();
       case 'git-repo': return renderGitRepoStep();
       case 'git-open': return renderGitOpenStep();
