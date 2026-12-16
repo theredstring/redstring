@@ -51,6 +51,13 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.on('shared-link:available', () => callback());
     }
   },
+  // A Redstring account sign-in returning from the browser (redstring://auth#…).
+  accountLinks: {
+    take: () => ipcRenderer.invoke('account-link:take'),
+    onAvailable: (callback) => {
+      ipcRenderer.on('account-link:available', () => callback());
+    }
+  },
   // Platform check
   isElectron: true,
 

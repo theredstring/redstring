@@ -27,6 +27,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="redstring" android:host="open" />
             </intent-filter>
+            <!-- A Redstring account sign-in returning from the browser. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="redstring" android:host="auth" />
+            </intent-filter>
         </activity>
 
         <provider
