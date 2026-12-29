@@ -16,7 +16,14 @@ export const formatBytes = (n) => {
   if (!n || n <= 0 || !Number.isFinite(n)) return '';
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 };
+
+/**
+ * A round limit, like a plan's storage, without a trailing ".0":
+ * 50 MB, 5 GB, 1.5 GB.
+ */
+export const formatLimit = (n) => formatBytes(n).replace(/\.0 /, ' ');
 
 export default formatBytes;

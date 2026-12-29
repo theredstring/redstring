@@ -7,7 +7,7 @@ import { isCapacitor, usesPathHandles } from '../utils/capacitorAdapter.js';
 import {
   FolderOpen, Folder, ArrowRight, ArrowLeft, Github, Lock, Globe, FileText, Link,
   Loader2, CheckCircle, AlertCircle, Circle, RefreshCw, Save, X, Star, Upload, Key, Plus,
-  Monitor, Smartphone, Download
+  Monitor, Smartphone, Download, Cloud
 } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme.js';
 import { useGitHubConnection } from '../hooks/useGitHubConnection.js';
@@ -25,9 +25,15 @@ import universeManagerService from '../services/universeManagerService.js';
 import { openUniverseFile } from '../services/openUniverseFile.js';
 import { saveLinkedAsLocalFile, publishLinkedToRepo } from '../services/externalLinkDestinations.js';
 import ExternalLinkLoadModal from './modals/ExternalLinkLoadModal.jsx';
+import AccountStep from './onboarding/AccountStep.jsx';
+import { accountsEnabled } from '../services/accounts/accountsConfig.js';
+import useAccountStore from '../services/accounts/accountStore.js';
+import { listCloudUniverses } from '../services/accounts/accountsClient.js';
+import { startUniverseInCloud, openCloudUniverse, describeCloudStatus } from '../services/accounts/cloudSlot.js';
+import useGraphStore from '../store/graphStore.js';
 import { canOfferAppDownloads, DESKTOP_DOWNLOAD_URL, APP_STORE_URL, GOOGLE_PLAY_URL } from '../utils/appDownloads.js';
 import {
-  fillGitSlot, addLocalFileSlot, resolveLocalFileHandle, openRepoUniverse,
+  fillGitSlot, addLocalFileSlot, resolveLocalFileHandle, openRepoUniverse, ensureUniverse,
   GIT_ONBOARDING_TASKS, OPEN_REPO_TASKS
 } from '../services/gitOnboardingService.js';
 
@@ -74,6 +80,14 @@ const readWizardResumeStep = () => {
       sessionStorage.getItem('redstring_onboarding_step') === 'git-connect'
     ) {
       return 'git-connect';
+    }
+    // Back from signing in to a Redstring account on the web.
+    if (
+      sessionStorage.getItem('redstring_onboarding_resume') === 'true' &&
+      sessionStorage.getItem('redstring_onboarding_step') === 'account' &&
+      accountsEnabled()
+    ) {
+      return 'account';
     }
   } catch { /* ignore */ }
   return 'slots';
@@ -124,10 +138,15 @@ const StorageSetupModal = ({
   // apps, or Continue on Web to the hub. Never in the apps themselves, which
   // are already installed. The platform doesn't change while the app runs.
   const [offerGetApp] = useState(() => !isElectron() && canOfferAppDownloads());
-  // Step: 'get-app' (browser only) | 'slots' (hub) | 'git-connect' | 'git-repo' | 'git-finishing'
+  // With a Redstring accounts server in this build, an optional account page
+  // comes next (first, in the apps). Without one, setup is as it always was.
+  const [offerAccount] = useState(accountsEnabled);
+  // Step: 'get-app' (browser only) | 'account' (accounts builds) | 'slots' (hub) | 'git-connect' | 'git-repo' | 'git-finishing'
   const [step, setStep] = useState(() => {
     const resume = readWizardResumeStep();
-    return resume === 'slots' && offerGetApp ? 'get-app' : resume;
+    if (resume !== 'slots') return resume;
+    if (offerGetApp) return 'get-app';
+    return offerAccount ? 'account' : 'slots';
   });
   const [gitIntent, setGitIntent] = useState(readResumeIntent);
   const afterConnectStep = gitIntent === 'open' ? 'git-open' : 'git-repo';
@@ -139,11 +158,17 @@ const StorageSetupModal = ({
   // Which slots are filled this session, for the hub's card badges.
   const [slotStatus, setSlotStatus] = useState({
     git: { done: false, label: null },
-    local: { done: false, label: null }
+    local: { done: false, label: null },
+    cloud: { done: false, label: null }
   });
   // Current source of truth for the universe ('git' | 'local' | 'browser').
   const [sourceOfTruth, setSourceOfTruth] = useState('browser');
-  const anySlotFilled = slotStatus.git.done || slotStatus.local.done;
+  const anySlotFilled = slotStatus.git.done || slotStatus.local.done || slotStatus.cloud.done;
+  // Redstring Cloud: only for someone who signed in at the account step.
+  const signedInToCloud = useAccountStore((s) => s.status === 'signed-in');
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudError, setCloudError] = useState(null);
+  const [cloudChoices, setCloudChoices] = useState(null);
   const bothSlotsFilled = slotStatus.git.done && slotStatus.local.done;
 
   // --- Workspace folder (global location; where local files land) ---
@@ -406,6 +431,65 @@ const StorageSetupModal = ({
     }
   };
 
+  const cloudErrorText = (err) => {
+    if (err?.code === 'cloud_name_taken') return `Your Redstring Cloud already has “${err.existingName}”. Open it under Open an Existing Universe, or choose another name.`;
+    if (err?.code === 'signed_out') return 'Sign in to Redstring Cloud first.';
+    if (err?.code === 'network_error') return "Couldn't reach Redstring Cloud. Try again in a moment.";
+    return describeCloudStatus({ status: 'error', error: err?.code });
+  };
+
+  // The new universe keeps its copy in Redstring Cloud (and in this browser).
+  const handleAddCloud = async () => {
+    setCloudBusy(true);
+    setCloudError(null);
+    const finalName = (universeName && universeName.trim()) ? universeName.trim() : 'Universe';
+    try {
+      const result = await startUniverseInCloud(universeBackend, {
+        universeName: finalName,
+        ensureUniverse,
+        getState: () => useGraphStore.getState(),
+        reuseSlug: universeSlugRef.current
+      });
+      universeSlugRef.current = result.slug;
+      setSlotStatus((prev) => ({ ...prev, cloud: { done: true, label: 'Redstring Cloud' } }));
+      onUniverseReady?.({ slug: result.slug, name: finalName, warnings: [] });
+    } catch (err) {
+      if (err?.slug) universeSlugRef.current = err.slug;
+      setCloudError(cloudErrorText(err));
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  // Open an Existing Universe → Cloud: one copy opens straight away; several are listed.
+  const openFromCloud = async (choice = null) => {
+    setOpenBusy(true);
+    setOpenError(null);
+    try {
+      let target = choice;
+      if (!target) {
+        const copies = await listCloudUniverses();
+        if (copies.length === 0) {
+          setOpenError('Nothing is in your Redstring Cloud yet. Create a universe above and choose Cloud.');
+          return;
+        }
+        if (copies.length > 1) {
+          setCloudChoices(copies);
+          return;
+        }
+        target = copies[0];
+      }
+      const name = target.name || target.slug;
+      const opened = await openCloudUniverse(universeBackend, target.slug, name);
+      setCloudChoices(null);
+      landOpened({ slug: opened.slug, name, cloud: 'Redstring Cloud' });
+    } catch (err) {
+      setOpenError(cloudErrorText(err) || 'Could not open that cloud universe.');
+    } finally {
+      setOpenBusy(false);
+    }
+  };
+
   const handleToggleSourceOfTruth = async (type) => {
     if (!universeSlugRef.current || sourceOfTruth === type) return;
     try {
@@ -565,14 +649,15 @@ const StorageSetupModal = ({
   // A universe opened from a file or a link becomes this box's universe, as
   // one opened from a repository does: its name, its filled slot, back to the
   // hub to add another place or Get Connected. Onboarding never leaves this box.
-  const landOpened = ({ slug, name, local = null, git = null }) => {
+  const landOpened = ({ slug, name, local = null, git = null, cloud = null }) => {
     universeSlugRef.current = slug;
     if (name) setUniverseName(name);
     setSlotStatus((prev) => ({
       local: local ? { done: true, label: local } : prev.local,
-      git: git ? { done: true, label: git } : prev.git
+      git: git ? { done: true, label: git } : prev.git,
+      cloud: cloud ? { done: true, label: cloud } : prev.cloud
     }));
-    setSourceOfTruth(git ? 'git' : 'local');
+    setSourceOfTruth(git ? 'git' : local ? 'local' : 'browser');
     clearWizardResumeFlags();
     onUniverseReady?.({ slug, name, warnings: [] });
     setStep('slots');
@@ -795,7 +880,26 @@ const StorageSetupModal = ({
                   style={hubButtonStyle}
                 />
               ))}
+            {signedInToCloud && (slotStatus.cloud.done
+              ? doneChip('In the cloud')
+              : (
+                <PanelIconButton
+                  icon={Cloud}
+                  size={14}
+                  label={cloudBusy ? 'Setting up…' : 'Cloud'}
+                  variant="outline"
+                  onClick={handleAddCloud}
+                  disabled={cloudBusy}
+                  style={hubButtonStyle}
+                />
+              ))}
           </>
+        )}
+        {slotStatus.cloud.done && slotDetail(<Cloud size={13} />, slotStatus.cloud.label)}
+        {!slotStatus.cloud.done && cloudError && (
+          <div style={{ marginTop: 8, fontSize: '0.76rem', lineHeight: 1.35, color: statusColors.error, fontFamily: "'EmOne', sans-serif" }}>
+            {cloudError}
+          </div>
         )}
 
         {slotStatus.local.done && slotDetail(<Save size={13} />, slotStatus.local.label)}
@@ -837,7 +941,7 @@ const StorageSetupModal = ({
               </div>
             ) : (
               <span style={{ color: theme.canvas.brandText, fontWeight: 700 }}>
-                {sourceOfTruth === 'git' ? 'GitHub' : sourceOfTruth === 'local' ? localSlotLabel : 'Browser'}
+                {sourceOfTruth === 'git' ? 'GitHub' : sourceOfTruth === 'local' ? localSlotLabel : slotStatus.cloud.done ? 'This browser, with a copy in Redstring Cloud' : 'Browser'}
               </span>
             )}
           </div>
@@ -854,6 +958,16 @@ const StorageSetupModal = ({
         <PanelIconButton icon={FileText} size={14} label={openBusy ? 'Opening…' : 'File'} variant="outline" onClick={openExistingFile} disabled={openBusy} style={hubButtonStyle} />
         <PanelIconButton icon={Github} size={14} label="Repository" variant="outline" onClick={handleOpenRepository} disabled={openBusy} style={hubButtonStyle} />
         <PanelIconButton icon={Link} size={14} label="Link" variant="outline" onClick={() => setStep('link')} disabled={openBusy} style={hubButtonStyle} />
+        {signedInToCloud && (
+          <PanelIconButton icon={Cloud} size={14} label="Cloud" variant="outline" onClick={() => openFromCloud()} disabled={openBusy} style={hubButtonStyle} />
+        )}
+        {cloudChoices && (
+          <div style={{ flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: 6 }} data-cloud-choices>
+            {cloudChoices.map((copy) => (
+              <PanelIconButton key={copy.slug} icon={Cloud} size={12} label={copy.name || copy.slug} variant="outline" onClick={() => openFromCloud(copy)} disabled={openBusy} style={hubButtonStyle} />
+            ))}
+          </div>
+        )}
         {openError && (
           <div style={{ flexBasis: '100%', fontSize: '0.76rem', lineHeight: 1.35, color: statusColors.error, fontFamily: "'EmOne', sans-serif" }}>
             {openError}
@@ -946,7 +1060,7 @@ const StorageSetupModal = ({
       </div>
 
       <div style={{ marginTop: isCompactLayout ? '14px' : '18px', flexShrink: 0 }}>
-        {primaryCta({ label: 'Continue on Web', onClick: () => setStep('slots'), large: true })}
+        {primaryCta({ label: 'Continue on Web', onClick: () => setStep(offerAccount ? 'account' : 'slots'), large: true })}
       </div>
     </>
   );
@@ -954,10 +1068,10 @@ const StorageSetupModal = ({
   const renderSlotsStep = () => (
     <>
       <style>{'@keyframes rs-onboarding-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }'}</style>
-      {offerGetApp && !anySlotFilled && backButton(() => setStep('get-app'))}
+      {(offerGetApp || offerAccount) && !anySlotFilled && backButton(() => setStep(offerAccount ? 'account' : 'get-app'))}
       {/* Header. In a browser the welcome is on Get the App, the page before. */}
       <div style={{ textAlign: 'center', marginBottom: isCompactLayout ? '18px' : '22px', flexShrink: 0 }}>
-        {!offerGetApp && (
+        {!offerGetApp && !offerAccount && (
           <h1 style={{
             margin: '0 0 6px 0',
             color: theme.canvas.brandText,
@@ -1528,8 +1642,37 @@ const StorageSetupModal = ({
     );
   };
 
+  // The optional account page. Leaving for Google or GitHub unloads the web
+  // app, so the resume flags bring this box back here on return.
+  const renderAccountStep = () => (
+    <AccountStep
+      theme={theme}
+      isCompactLayout={isCompactLayout}
+      hubCard={hubCard}
+      hubActions={hubActions}
+      hubButtonStyle={hubButtonStyle}
+      primaryCta={primaryCta}
+      backButton={offerGetApp ? backButton(() => setStep('get-app')) : null}
+      showWelcome={!offerGetApp}
+      onBeforeSignIn={() => {
+        if (isElectron() || isCapacitor()) return;
+        try {
+          sessionStorage.setItem('redstring_onboarding_resume', 'true');
+          sessionStorage.setItem('redstring_onboarding_step', 'account');
+        } catch { /* ignore */ }
+      }}
+      onContinue={() => {
+        try {
+          if (sessionStorage.getItem('redstring_onboarding_step') === 'account') clearWizardResumeFlags();
+        } catch { /* ignore */ }
+        setStep('slots');
+      }}
+    />
+  );
+
   const renderStep = () => {
     switch (step) {
+      case 'account': return renderAccountStep();
       case 'git-connect': return renderGitConnectStep();
       case 'git-repo': return renderGitRepoStep();
       case 'git-open': return renderGitOpenStep();

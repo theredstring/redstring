@@ -4,6 +4,9 @@
 // The iPad measuring build (VITE_PERF_SESSION=1) times every frame from here
 // on; it has to wrap the frame loop before any app module starts one.
 import './utils/perfSession.js'
+// A Redstring account sign-in coming back to the web app carries a one-time
+// code in the URL fragment. Lift it out of the address bar before anything else runs.
+import './services/accounts/captureReturn.js'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
@@ -13,6 +16,7 @@ import { TouchBackend } from 'react-dnd-touch-backend'
 import DragSessionGuards from './components/DragSessionGuards.jsx'
 import { AppBoundary } from './components/shared/RegionBoundary.jsx'
 import { installScrollbarActivity } from './utils/scrollbarActivity.js'
+import { initAccounts } from './services/accounts/accountsClient.js'
 
 // Initialize debug configuration early
 import './utils/debugConfig.js'
@@ -81,6 +85,9 @@ const dragOptions = {
 installScrollbarActivity()
 
 const mountApp = () => {
+  // Finishes a sign-in or checkout that came back, and reads the account.
+  // Does nothing in builds without an accounts server.
+  initAccounts().catch(() => {})
   ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>
       <AppBoundary>

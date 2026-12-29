@@ -4,6 +4,11 @@ All notable changes to Redstring are documented in this file. Logs should be bri
 
 Versions before 0.1.0-alpha were never released. They are numbered after the fact to mark milestones in development.
 
+## [Unreleased]
+
+### Added
+- **Accounts** (off unless the build sets `VITE_ACCOUNTS_URL`): sign in with Google or GitHub from **Settings › Account** or a new, skippable onboarding step. Keep copies of universes in Redstring Cloud, with Free, Cloud and Pro plans.
+
 ## [1.0.2] - 2026-12-04
 
 ### Removed

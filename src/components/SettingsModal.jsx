@@ -4,10 +4,11 @@ import MaroonSlider from './MaroonSlider.jsx';
 import useGraphStore, { TRACKPAD_PAN_GLIDE_STRENGTH_DEFAULT } from '../store/graphStore.js';
 import { useTheme } from '../hooks/useTheme.js';
 import { DEFAULT_ZOOM_BAR_POSITION } from '../constants.js';
-import { Monitor, Grid3x3, Cable, Keyboard, Scaling, PanelBottom, Brain, Info, Bug, X, Database } from 'lucide-react';
+import { Monitor, Grid3x3, Cable, Keyboard, Scaling, PanelBottom, Brain, Info, Bug, X, Database, UserCircle } from 'lucide-react';
 import AISection from './settings/AISection.jsx';
 import DebugSection from './settings/DebugSection.jsx';
 import DataSection from './settings/DataSection.jsx';
+import AccountSection from './settings/AccountSection.jsx';
 import PanelIconButton from './shared/PanelIconButton.jsx';
 import { isDebugSettingsUnlocked, setDebugSettingsUnlocked } from '../utils/debugUnlock.js';
 import { useShellPreference, setShellPreference } from '../hooks/useMobileLandscapeShell.js';
@@ -85,7 +86,8 @@ const EMPTY_GAMEPAD_TUNING = {};
 
 const SettingsModal = ({ isVisible, onClose }) => {
   const theme = useTheme();
-  const [activeSection, setActiveSection] = useState('display');
+  // Account is the first page, and the one Settings opens on.
+  const [activeSection, setActiveSection] = useState('account');
   const [debugUnlocked, setDebugUnlocked] = useState(isDebugSettingsUnlocked);
   const [aboutTaps, setAboutTaps] = useState(0);
   // The platform doesn't change while the app runs.
@@ -239,6 +241,7 @@ const SettingsModal = ({ isVisible, onClose }) => {
 
   // Icon map for sidebar navigation
   const sectionIcons = {
+    account: <UserCircle size={16} style={{ minWidth: '16px', flexShrink: 0 }} />,
     ai: <Brain size={16} style={{ minWidth: '16px', flexShrink: 0 }} />,
     display: <Monitor size={16} style={{ minWidth: '16px', flexShrink: 0 }} />,
     size: <Scaling size={16} style={{ minWidth: '16px', flexShrink: 0 }} />,
@@ -254,6 +257,10 @@ const SettingsModal = ({ isVisible, onClose }) => {
   const tapsRemaining = DEBUG_UNLOCK_TAPS - aboutTaps;
 
   const sections = {
+    account: {
+      title: 'Account',
+      content: <AccountSection />
+    },
     display: {
       title: 'Display',
       content: (
@@ -1433,7 +1440,7 @@ const SettingsModal = ({ isVisible, onClose }) => {
 
   // A relock drops the section out from under the page rendering it, and the
   // event listener above can be handed any string at all.
-  const activeSectionData = sections[activeSection] || sections.display;
+  const activeSectionData = sections[activeSection] || sections.account;
 
   const modalContent = (
     <div

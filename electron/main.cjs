@@ -6,7 +6,7 @@ const fs = require('node:fs').promises;
 const fsSync = require('node:fs');
 const crypto = require('node:crypto');
 const { initUpdater } = require('./updater.cjs');
-const { isAppLink, appLinkFromArgv } = require('./appLink.cjs');
+const { isAppLink, appLinkFromArgv, isAuthLink, authLinkFromArgv } = require('./appLink.cjs');
 const {
   isTrustedSender,
   isAppUrl,
@@ -1460,17 +1460,36 @@ handle('shared-link:take', async () => {
   return link;
 });
 
+// A Redstring account sign-in coming back from the browser. Held apart from
+// shared links: the renderer hands it only to the accounts client.
+let pendingAuthLink = authLinkFromArgv(process.argv, { dev: isDev });
+
+const receiveAuthLink = (link) => {
+  pendingAuthLink = link;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('account-link:available');
+  showMainWindow();
+};
+
+handle('account-link:take', async () => {
+  const link = pendingAuthLink;
+  pendingAuthLink = null;
+  return link;
+});
+
 // macOS delivers a link here, at launch and while running.
 app.on('open-url', (event, url) => {
   event.preventDefault();
   if (isAppLink(url, { dev: isDev })) receiveAppLink(url);
+  else if (isAuthLink(url, { dev: isDev })) receiveAuthLink(url);
 });
 
 // Second-launch attempts are forwarded here by the single-instance lock. On
 // Windows and Linux a link arrives this way.
 app.on('second-instance', (_event, argv) => {
   const link = appLinkFromArgv(argv, { dev: isDev });
+  const authLink = authLinkFromArgv(argv, { dev: isDev });
   if (link) receiveAppLink(link);
+  else if (authLink) receiveAuthLink(authLink);
   else showMainWindow();
 });
 
