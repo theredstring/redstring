@@ -5,15 +5,15 @@ import useAccountStore from '../../services/accounts/accountStore.js';
 import { accountsEnabled } from '../../services/accounts/accountsConfig.js';
 import {
   startSignIn, refreshAccount, signOut, linkProvider, unlinkProvider, deleteAccount,
-  startCheckout, openBillingPortal, listCloudUniverses, uploadCloudCopy, downloadCloudCopy,
+  startCheckout, openBillingPortal, listCloudUniverses,
   deleteCloudCopy, cloudSlugFor, loadConfig
 } from '../../services/accounts/accountsClient.js';
 import { describeAccountError } from '../../services/accounts/accountReturn.js';
 import { PROVIDER_NAMES, FALLBACK_PLANS, planSummary, planExtra, planTitle } from '../accounts/accountText.js';
 import { formatBytes, formatLimit } from '../../utils/formatBytes.js';
 import useGraphStore from '../../store/graphStore.js';
-import { exportToRedstring } from '../../formats/redstringFormat.js';
 import universeBackend from '../../services/universeBackend.js';
+import { attachCloud, pushCloudNow, openCloudUniverse } from '../../services/accounts/cloudSlot.js';
 
 /**
  * Settings → Account: the Redstring account on this device, if any.
@@ -59,6 +59,7 @@ const errorText = (error) => {
     case 'upload_in_progress': return 'Another upload is still running. Try again in a moment.';
     case 'changed_elsewhere': return 'The cloud copy changed on another device since this one last saw it. Open it first, then upload.';
     case 'no_universe': return 'Open a universe first.';
+    case 'empty_refused': return 'This universe is empty, so it was not saved over the cloud copy.';
     case 'blocked_url': return "Redstring won't open that address.";
     case 'rate_limited': return 'Too many tries. Wait a minute and try again.';
     default: return describeAccountError(error?.code);
@@ -172,22 +173,27 @@ const AccountSection = () => {
   const overLimit = usage.bytes > plan.max_bytes || (plan.max_universes != null && usage.universes > plan.max_universes);
   const canBuy = config?.billing && plan.id === 'free';
   const activeUniverse = universeBackend.getActiveUniverse?.();
-  const activeSlug = activeUniverse ? cloudSlugFor(activeUniverse.name || activeUniverse.slug) : null;
+  const activeCloud = activeUniverse?.cloud?.enabled ? activeUniverse.cloud : null;
 
+  // Turns on the universe's Redstring Cloud slot, so it keeps saving there.
   const uploadActive = () => run('upload', async () => {
     if (!activeUniverse) throw Object.assign(new Error('none'), { code: 'no_universe' });
-    const text = JSON.stringify(exportToRedstring(useGraphStore.getState()));
-    const existing = cloud?.find((u) => u.slug === activeSlug);
-    const activeName = activeUniverse.name || activeSlug;
-    // Two names can share a cloud spot ("My Map" and "my-map"): ask before replacing the other one.
-    if (existing?.name && existing.name !== activeName && replaceSlug !== activeSlug) {
-      setReplaceSlug(activeSlug);
+    const state = useGraphStore.getState();
+    const result = activeCloud
+      ? await pushCloudNow(universeBackend, activeUniverse.slug, state)
+      : await attachCloud(universeBackend, activeUniverse.slug, state, { replace: replaceSlug === activeUniverse.slug });
+    if (result?.exists) {
+      // Two names can share a cloud spot ("My Map" and "my-map"): ask before replacing the other one.
+      setReplaceSlug(activeUniverse.slug);
       return;
     }
     setReplaceSlug(null);
-    await uploadCloudCopy({ slug: activeSlug, name: activeUniverse.name || activeSlug, text, etag: existing?.etag ? `"${existing.etag}"` : null });
+    if (result && !result.ok && result.error) throw Object.assign(new Error(result.error), { code: result.error });
     loadCloud();
   });
+  const replaceName = replaceSlug && activeUniverse && replaceSlug === activeUniverse.slug
+    ? cloud?.find((u) => u.slug === cloudSlugFor(activeUniverse.name || activeUniverse.slug))?.name
+    : null;
 
   return (
     <div>
@@ -219,14 +225,16 @@ const AccountSection = () => {
       <hr className="settings-section-divider" />
       <div className="settings-section-subtitle">Redstring Cloud</div>
       <Row
-        title="Upload the open universe"
+        title={activeCloud ? 'The open universe saves to the cloud' : 'Save the open universe to the cloud'}
         description={!activeUniverse
           ? 'Open a universe first.'
-          : replaceSlug === activeSlug
-            ? `“${cloud?.find((u) => u.slug === activeSlug)?.name}” in your cloud uses the same spot. Upload again to replace it.`
-            : `Keeps a copy of “${activeUniverse.name || activeUniverse.slug}” in your cloud storage.`}
+          : replaceName
+            ? `“${replaceName}” in your cloud uses the same spot. Press Replace to save over it.`
+            : activeCloud
+              ? `“${activeUniverse.name || activeUniverse.slug}” keeps a copy in your cloud as you work.`
+              : `Keeps a copy of “${activeUniverse.name || activeUniverse.slug}” in your cloud as you work.`}
       >
-        {button(busy === 'upload' ? 'Uploading…' : replaceSlug === activeSlug ? 'Replace' : 'Upload', uploadActive, { disabled: !activeUniverse || !!busy })}
+        {button(busy === 'upload' ? 'Saving…' : replaceName ? 'Replace' : activeCloud ? 'Save now' : 'Save to cloud', uploadActive, { disabled: !activeUniverse || !!busy })}
       </Row>
       {cloud && cloud.length === 0 && (
         <div className="settings-row-description">Nothing in the cloud yet.</div>
@@ -238,10 +246,7 @@ const AccountSection = () => {
             <div className="settings-row-description">{formatBytes(u.size_bytes)} · updated {new Date(u.updated_at).toLocaleString()}</div>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
-            {button('Open', () => run(`open-${u.slug}`, async () => {
-              const { text } = await downloadCloudCopy(u.slug);
-              await universeBackend.importUniverseFromText(text, `${u.name || u.slug}.redstring`);
-            }), { disabled: !!busy })}
+            {button('Open', () => run(`open-${u.slug}`, () => openCloudUniverse(universeBackend, u.slug, u.name || u.slug)), { disabled: !!busy })}
             {button(busy === `del-${u.slug}` ? 'Deleting…' : 'Delete', () => run(`del-${u.slug}`, async () => {
               await deleteCloudCopy(u.slug);
               loadCloud();

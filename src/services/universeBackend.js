@@ -23,6 +23,7 @@ import { slotsHaveEqualKnowledge } from './semanticHash.js';
 import { serializeRedstring, parseRedstringBytes, bytesToTextIfSmall, isBlankBytes } from '../formats/universeBytes.js';
 import { countUserPrototypes, isRecognizedShape, isEffectivelyEmpty } from '../formats/userDataCounts.js';
 import { checkDestinationBeforeEmptyWrite, isConfirmedNotFound } from './emptyWriteGuard.js';
+import { queueCloudPush, loadFromCloud } from './accounts/cloudSlot.js';
 import { decideSlotConflict } from './slotConflictDecision.js';
 import repoDiscoveryCache from './repoDiscoveryCache.js';
 import { freeRepoTarget } from './universeUpload.js';
@@ -652,6 +653,8 @@ class UniverseBackend {
       created,
       lastModified,
       raw: mergedRaw,
+      // Redstring Cloud slot (src/services/accounts/cloudSlot.js). Only kept when set.
+      ...(mergedRaw.cloud && typeof mergedRaw.cloud === 'object' ? { cloud: mergedRaw.cloud } : {}),
       ...(mergedRaw.readOnly ? { readOnly: mergedRaw.readOnly } : {})
     };
   }
@@ -2524,8 +2527,7 @@ class UniverseBackend {
       //   { failed: true, reason }   — local file expected but the write can't happen
       //   false                      — no local save target applicable (legacy no-op)
       // A throw is treated as failed by the coordinator.
-      const localSaveAdapter = {
-        saveToFile: async (state, showSuccess = true, options = {}) => {
+      const saveToSlots = async (state, showSuccess = true, options = {}) => {
           const slug = this.activeUniverseSlug;
 
           // GUARD: Reject stale saves from a different universe
@@ -2595,6 +2597,17 @@ class UniverseBackend {
           }
 
           return false;
+        };
+      const localSaveAdapter = {
+        saveToFile: async (state, showSuccess = true, options = {}) => {
+          const result = await saveToSlots(state, showSuccess, options);
+          // The cloud slot follows a save that landed on this device, never
+          // one that a guard refused.
+          if (result === true || result?.success === true) {
+            const slug = this.activeUniverseSlug;
+            if (slug && (!state?._universeSlug || state._universeSlug === slug)) queueCloudPush(this, slug, state);
+          }
+          return result;
         }
       };
 
@@ -4953,6 +4966,20 @@ class UniverseBackend {
     }
     if (browserRes?.data && hasWritableLocalFile) {
       umWarn('[UniverseBackend] Skipping stale browser cache: writable local file is configured but failed to load');
+    }
+
+    // Redstring Cloud, last: only when every slot on this device failed.
+    const cloudRes = await loadFromCloud(universe);
+    if (cloudRes?.storeState) {
+      umLog('[UniverseBackend] Using Redstring Cloud fallback (no slot on this device could be read)');
+      this.notifyStatus('warning', 'Opened the copy from Redstring Cloud. No copy on this device could be read.');
+      if (cloudRes.etag) {
+        await this.updateUniverse(universe.slug, { cloud: { ...universe.cloud, etag: cloudRes.etag } }, { silent: true });
+      }
+      return this.syncAndReturn(universe, cloudRes.storeState, {
+        source: 'cloud',
+        allowPermissionPrompt
+      });
     }
 
     // Total load failure. Throw instead of returning empty state — silently

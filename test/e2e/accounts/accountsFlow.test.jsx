@@ -15,6 +15,7 @@ import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { __setAccountsUrlForTests } from '../../../src/services/accounts/accountsConfig.js';
 import * as accounts from '../../../src/services/accounts/accountsClient.js';
+import * as cloudSlot from '../../../src/services/accounts/cloudSlot.js';
 import useAccountStore from '../../../src/services/accounts/accountStore.js';
 import { __setSecretBackendForTests, getSecret } from '../../../src/utils/secureStore.js';
 
@@ -63,6 +64,51 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     const result = await accounts.completeSignIn(await browseSignIn(lastOpened(), who));
     expect(result.ok).toBe(true);
   }
+
+  it('keeps a universe in the cloud slot, follows its saves, and stops on a copy changed elsewhere', async () => {
+    // A fresh Google account for Bob, on the Free plan.
+    await signInAs('google', 'as-bob');
+    await accounts.deleteAccount();
+    await signInAs('google', 'as-bob');
+    cloudSlot.__resetCloudSlotForTests({ delay: 10 });
+
+    const state = (n) => ({
+      graphs: new Map([['g1', { id: 'g1', name: 'Main', instances: new Map(), edgeIds: [] }]]),
+      nodePrototypes: new Map(Array.from({ length: n }, (_, i) => [`t${i}`, { id: `t${i}`, name: `Thing ${i}` }])),
+      edges: new Map()
+    });
+    const device = (cloud) => {
+      const rows = new Map([['u1', { slug: 'u1', name: 'Cloud Map', ...(cloud ? { cloud } : {}) }]]);
+      return { getUniverse: (s) => rows.get(s), updateUniverse: async (s, u) => { rows.set(s, { ...rows.get(s), ...u }); } };
+    };
+
+    // This device turns the slot on, then saves twice.
+    const laptop = device(null);
+    expect((await cloudSlot.attachCloud(laptop, 'u1', state(2))).ok).toBe(true);
+    cloudSlot.queueCloudPush(laptop, 'u1', state(5));
+    await waitFor(() => expect(laptop.getUniverse('u1').cloud.lastSavedUserNodes).toBe(5));
+    const [copy] = await accounts.listCloudUniverses();
+    expect(copy).toMatchObject({ slug: 'cloud-map', name: 'Cloud Map' });
+    expect(useAccountStore.getState().me.usage.universes).toBe(1);
+
+    // Reading it back gives the five things.
+    const read = await cloudSlot.loadFromCloud(laptop.getUniverse('u1'));
+    expect(read.storeState.nodePrototypes.size).toBeGreaterThanOrEqual(5);
+
+    // A second device that last saw the first copy can't write over the newer one.
+    const phone = device({ enabled: true, slug: 'cloud-map', etag: '"stale"', lastSavedUserNodes: 2 });
+    phone.getUniverse('u1').slug = 'u1';
+    expect((await cloudSlot.pushCloudNow(phone, 'u1', state(1))).error).toBe('changed_elsewhere');
+    expect(cloudSlot.cloudStatusFor('u1').status).toBe('conflict');
+
+    // Free holds one cloud universe: a second one is refused.
+    const other = device(null);
+    other.getUniverse('u1').name = 'Second Map';
+    const second = await cloudSlot.attachCloud(other, 'u1', state(1));
+    expect(second.error).toBe('universe_limit');
+
+    await accounts.deleteAccount();
+  });
 
   it('links GitHub to a Google account from the signed-in app, then unlinks it', async () => {
     // Clear out any GitHub-only account for Bob, and start Bob's Google account fresh.

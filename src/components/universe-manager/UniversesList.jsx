@@ -13,6 +13,7 @@ import { showNotice } from '../shared/appDialogs.js';
 import { buildSharedLink, isInstalledApp, openInApp } from '../../services/sharedLink.js';
 import { sharedLinkForUniverse } from '../../services/universeShare.js';
 import ShareUniverse from './ShareUniverse.jsx';
+import CloudSlot from './CloudSlot.jsx';
 import useCopyHandoff from '../../store/copyHandoff.js';
 import './CopyHandoff.css';
 
@@ -1447,6 +1448,9 @@ const UniversesList = ({
                               />
                             </div>
                           ))}
+
+                          {/* Redstring Cloud Slot (signed-in accounts only) */}
+                          <CloudSlot universe={universe} theme={theme} isSlim={isSlim} isVerySlim={isVerySlim} />
                         </div>
                       </div>
 

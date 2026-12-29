@@ -182,7 +182,7 @@ async function request(path, { method = 'GET', body, auth = true, headers = {}, 
     init.headers.Authorization = `Bearer ${token}`;
   }
   if (body !== undefined) {
-    if (body instanceof Blob || typeof body === 'string') {
+    if ((typeof Blob !== 'undefined' && body instanceof Blob) || typeof body === 'string' || ArrayBuffer.isView(body)) {
       init.body = body;
     } else {
       init.headers['Content-Type'] = 'application/json';
@@ -412,21 +412,23 @@ export function cloudSlugFor(name) {
  * Put a copy of a universe file in Redstring Cloud. `etag` (from the last
  * upload or download) makes the server refuse to overwrite a newer copy.
  */
-export async function uploadCloudCopy({ slug, name, text, etag = null }) {
+export async function uploadCloudCopy({ slug, name, text, body = null, etag = null }) {
   if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
   const headers = { 'Content-Type': 'application/octet-stream', 'X-Redstring-Name': encodeURIComponent(String(name || slug).slice(0, 200)) };
   if (etag) headers['If-Match'] = etag;
-  const res = await request(`/v1/universes/${slug}`, { method: 'PUT', body: String(text), headers, raw: true, timeoutMs: TRANSFER_TIMEOUT_MS });
+  const res = await request(`/v1/universes/${slug}`, { method: 'PUT', body: body ?? String(text), headers, raw: true, timeoutMs: TRANSFER_TIMEOUT_MS });
   const data = await res.json();
   refreshAccount();
   return { universe: data.universe, etag: res.headers.get('ETag') };
 }
 
 /** The text of a cloud copy, for opening as a new universe. */
-export async function downloadCloudCopy(slug) {
+export async function downloadCloudCopy(slug, { bytes = false } = {}) {
   if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
   const res = await request(`/v1/universes/${slug}`, { raw: true, timeoutMs: TRANSFER_TIMEOUT_MS });
-  return { text: await res.text(), etag: res.headers.get('ETag') };
+  const etag = res.headers.get('ETag');
+  if (bytes) return { bytes: new Uint8Array(await res.arrayBuffer()), etag };
+  return { text: await res.text(), etag };
 }
 
 export async function deleteCloudCopy(slug) {
