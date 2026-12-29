@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import CanvasModal from './CanvasModal';
-import MaroonSlider from './MaroonSlider.jsx';
 import useGraphStore, { TRACKPAD_PAN_GLIDE_STRENGTH_DEFAULT } from '../store/graphStore.js';
 import { useTheme } from '../hooks/useTheme.js';
 import { DEFAULT_ZOOM_BAR_POSITION } from '../constants.js';
@@ -10,6 +9,10 @@ import DebugSection from './settings/DebugSection.jsx';
 import DataSection from './settings/DataSection.jsx';
 import AccountSection from './settings/AccountSection.jsx';
 import PanelIconButton from './shared/PanelIconButton.jsx';
+import {
+  SettingsPage, SettingsSection, SettingsRow, SettingsSlider, SettingsGroup, SettingsBlock,
+  SettingsButton, Toggle, OptionGroup
+} from './settings/SettingsLayout.jsx';
 import { isDebugSettingsUnlocked, setDebugSettingsUnlocked } from '../utils/debugUnlock.js';
 import { useShellPreference, setShellPreference } from '../hooks/useMobileLandscapeShell.js';
 import { DEFAULT_CONNECTION_LABEL_COLOR_MODE, DEFAULT_CONNECTION_LABEL_OUTER_RING, DEFAULT_CONNECTION_LABEL_RING_WIDTH, CONNECTION_LABEL_RING_WIDTH_MIN, CONNECTION_LABEL_RING_WIDTH_MAX, DEFAULT_CONNECTION_LABEL_MOVE_FADE, DEFAULT_CONNECTION_LABEL_TRUNCATE, DEFAULT_CONNECTION_LABEL_SPRITES, DEFAULT_EDGE_GLOW_MODE, DEFAULT_EDGE_GLOW_INTENSITY, EDGE_GLOW_INTENSITY_MIN, EDGE_GLOW_INTENSITY_MAX, DEFAULT_LIFTED_THING_SHADOW } from '../utils/colorUtils.js';
@@ -25,54 +28,6 @@ const PRIVACY_POLICY_URL = 'https://redstring.net/privacy';
  * option it already shows fires nothing.
  */
 const DEBUG_UNLOCK_TAPS = 5;
-
-/**
- * MODULE scope, both of these, and it is not a style preference.
- *
- * Declared inside SettingsModal they were a NEW component type on every render,
- * so React could not match them against the previous tree and unmounted and
- * remounted the whole subtree each time — new DOM nodes, fresh state, on every
- * keystroke and every store update the modal listens to.
- *
- * That broke the pills for a mouse while leaving them working under a finger,
- * which is a strange enough symptom to be worth writing down. A `click` is
- * synthesised only when mousedown and mouseup land on the SAME element; swap
- * the node between them and no click is ever produced. Touch never depended on
- * that pairing — PanelIconButton acts on `touchend` directly — so a finger
- * selected fine while a cursor did nothing. The remount also reset each
- * button's own hover state, which is the flicker that went with it.
- */
-
-/** Checkbox styled as a track-and-thumb switch. */
-const Toggle = ({ checked, onChange, disabled = false }) => (
-  <label className="settings-toggle" style={disabled ? { opacity: 0.4, pointerEvents: 'none' } : undefined}>
-    <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-    <span className="settings-toggle-track" />
-    <span className="settings-toggle-thumb" />
-  </label>
-);
-
-/**
- * A radio group built out of the panel's pill button, `active` marking the
- * chosen one. This is the same construction as the Concepts/Related switch in
- * the Semantic Web Search view: the selected pill wears the pie menu's lit
- * state, so "selected" and "hovered" are one visual idea rather than two.
- */
-const OptionGroup = ({ options, value, onChange }) => (
-  <div className="settings-option-group">
-    {options.map(opt => (
-      <PanelIconButton
-        key={opt.value}
-        label={opt.label}
-        labelFontSize={11}
-        variant="outline"
-        active={value === opt.value}
-        onClick={() => onChange(opt.value)}
-        style={{ padding: '5px 12px' }}
-      />
-    ))}
-  </div>
-);
 
 /**
  * Settings Modal
@@ -256,6 +211,9 @@ const SettingsModal = ({ isVisible, onClose }) => {
 
   const tapsRemaining = DEBUG_UNLOCK_TAPS - aboutTaps;
 
+  // Store setters, named once. Every control below reads through one of these.
+  const g = () => useGraphStore.getState();
+
   const sections = {
     account: {
       title: 'Account',
@@ -264,241 +222,219 @@ const SettingsModal = ({ isVisible, onClose }) => {
     display: {
       title: 'Display',
       content: (
-        <div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Dark Mode
-              <div className="settings-row-description">Use dark background color</div>
-            </div>
-            <Toggle
-              checked={!!darkMode}
-              onChange={() => useGraphStore.getState().toggleDarkMode?.()}
+        <SettingsPage>
+          <SettingsSection>
+            <SettingsRow
+              title="Dark Mode"
+              description="Use dark background color"
+              control={<Toggle checked={!!darkMode} onChange={() => g().toggleDarkMode?.()} />}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Canvas Color
-              <div className="settings-row-description">Grid recommended for Blueprint.</div>
-            </div>
-            <OptionGroup
-              options={[
-                { label: 'Auto', value: 'auto' },
-                { label: 'Blueprint', value: 'blueprint' }
-              ]}
-              value={canvasColor}
-              onChange={(v) => useGraphStore.getState().setCanvasColor?.(v)}
+            <SettingsRow
+              title="Canvas Color"
+              description="Grid recommended for Blueprint."
+              control={(
+                <OptionGroup
+                  options={[
+                    { label: 'Auto', value: 'auto' },
+                    { label: 'Blueprint', value: 'blueprint' }
+                  ]}
+                  value={canvasColor}
+                  onChange={(v) => g().setCanvasColor?.(v)}
+                />
+              )}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Fullscreen Landscape
-              <div className="settings-row-description">Hide the header and Type footer in landscape. Adaptive enables this on phones only, and stands down when a controller is connected.</div>
-            </div>
-            <OptionGroup
-              options={[
-                { label: 'Off', value: 'off' },
-                { label: 'On', value: 'on' },
-                { label: 'Adaptive', value: 'adaptive' }
-              ]}
-              value={shellPreference}
-              onChange={(v) => setShellPreference(v)}
+            <SettingsRow
+              title="Fullscreen Landscape"
+              description="Hide the header and Type footer in landscape. Adaptive enables this on phones only, and stands down when a controller is connected."
+              control={(
+                <OptionGroup
+                  options={[
+                    { label: 'Off', value: 'off' },
+                    { label: 'On', value: 'on' },
+                    { label: 'Adaptive', value: 'adaptive' }
+                  ]}
+                  value={shellPreference}
+                  onChange={(v) => setShellPreference(v)}
+                />
+              )}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">Offscreen Thing Glow</div>
-            <OptionGroup
-              options={[
-                { label: 'Off', value: 'off' },
-                { label: 'Fast', value: 'fast' },
-                { label: 'Fancy', value: 'fancy' },
-                { label: 'Adaptive', value: 'adaptive' }
-              ]}
-              value={edgeGlowMode}
-              onChange={(v) => useGraphStore.getState().setEdgeGlowMode?.(v)}
+            {/* The glow and the strength it is drawn at read as one setting. */}
+            <SettingsGroup>
+              <SettingsRow
+                title="Offscreen Thing Glow"
+                control={(
+                  <OptionGroup
+                    options={[
+                      { label: 'Off', value: 'off' },
+                      { label: 'Fast', value: 'fast' },
+                      { label: 'Fancy', value: 'fancy' },
+                      { label: 'Adaptive', value: 'adaptive' }
+                    ]}
+                    value={edgeGlowMode}
+                    onChange={(v) => g().setEdgeGlowMode?.(v)}
+                  />
+                )}
+              />
+              <SettingsSlider
+                label="Glow Strength"
+                value={edgeGlowIntensity}
+                min={EDGE_GLOW_INTENSITY_MIN}
+                max={EDGE_GLOW_INTENSITY_MAX}
+                step={0.05}
+                suffix="x"
+                disabled={edgeGlowMode === 'off'}
+                onChange={(v) => g().setEdgeGlowIntensity?.(v)}
+              />
+            </SettingsGroup>
+            <SettingsRow
+              title="Lifted Thing Shadow"
+              control={(
+                <OptionGroup
+                  options={[
+                    { label: 'Off', value: 'off' },
+                    { label: 'Fast', value: 'fast' },
+                    { label: 'Fancy', value: 'fancy' }
+                  ]}
+                  value={liftedThingShadow}
+                  onChange={(v) => g().setLiftedThingShadow?.(v)}
+                />
+              )}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              label="Glow Strength"
-              value={edgeGlowIntensity}
-              min={EDGE_GLOW_INTENSITY_MIN}
-              max={EDGE_GLOW_INTENSITY_MAX}
-              step={0.05}
-              suffix="x"
-              disabled={edgeGlowMode === 'off'}
-              onChange={(v) => useGraphStore.getState().setEdgeGlowIntensity?.(v)}
-            />
-          </div>
-          <div className="settings-row settings-row--ruled">
-            <div className="settings-row-label">Lifted Thing Shadow</div>
-            <OptionGroup
-              options={[
-                { label: 'Off', value: 'off' },
-                { label: 'Fast', value: 'fast' },
-                { label: 'Fancy', value: 'fancy' }
-              ]}
-              value={liftedThingShadow}
-              onChange={(v) => useGraphStore.getState().setLiftedThingShadow?.(v)}
-            />
-          </div>
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">Zoom Bar</div>
-            <Toggle
-              checked={showZoomBar}
-              onChange={() => useGraphStore.getState().setShowZoomBar?.(!showZoomBar)}
-            />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">Zoom Bar Position</div>
-            <OptionGroup
-              options={[
-                { label: 'Bottom', value: 'bottom' },
-                { label: 'Left', value: 'left' },
-                { label: 'Right', value: 'right' }
-              ]}
-              value={zoomBarPosition}
-              onChange={(v) => useGraphStore.getState().setZoomBarPosition?.(v)}
-            />
-          </div>
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">
-              Hover Preview
-              <div className="settings-row-description">Show a preview of the hovered Thing when hovering inside an expanded Thing's network.</div>
-            </div>
-            <Toggle
-              checked={!!showHoverPreview}
-              onChange={() => useGraphStore.getState().toggleShowHoverPreview?.()}
-            />
-          </div>
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">
-              Only When Zoomed Out
-              <div className="settings-row-description">Only show the hover preview when zoomed out far enough that on-canvas text is small. When off, it shows at any zoom level.</div>
-            </div>
-            <Toggle
-              checked={!!hoverPreviewZoomOnly}
-              disabled={!showHoverPreview}
-              onChange={() => useGraphStore.getState().toggleHoverPreviewZoomOnly?.()}
-            />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              label="Hover Preview Size"
-              value={hoverPreviewSize ?? 1.0}
-              min={0.5}
-              max={1.5}
-              step={0.05}
-              suffix="x"
-              disabled={!showHoverPreview}
-              onChange={(v) => useGraphStore.getState().setHoverPreviewSize?.(v)}
-            />
-          </div>
-        </div>
+            <SettingsGroup>
+              <SettingsRow
+                title="Zoom Bar"
+                control={<Toggle checked={showZoomBar} onChange={() => g().setShowZoomBar?.(!showZoomBar)} />}
+              />
+              <SettingsRow
+                title="Zoom Bar Position"
+                control={(
+                  <OptionGroup
+                    options={[
+                      { label: 'Bottom', value: 'bottom' },
+                      { label: 'Left', value: 'left' },
+                      { label: 'Right', value: 'right' }
+                    ]}
+                    value={zoomBarPosition}
+                    onChange={(v) => g().setZoomBarPosition?.(v)}
+                  />
+                )}
+              />
+            </SettingsGroup>
+            <SettingsGroup>
+              <SettingsRow
+                title="Hover Preview"
+                description="Show a preview of the hovered Thing when hovering inside an expanded Thing's network."
+                control={<Toggle checked={!!showHoverPreview} onChange={() => g().toggleShowHoverPreview?.()} />}
+              />
+              <SettingsRow
+                title="Only When Zoomed Out"
+                description="Only show the hover preview when zoomed out far enough that on-canvas text is small. When off, it shows at any zoom level."
+                control={(
+                  <Toggle
+                    checked={!!hoverPreviewZoomOnly}
+                    disabled={!showHoverPreview}
+                    onChange={() => g().toggleHoverPreviewZoomOnly?.()}
+                  />
+                )}
+              />
+              <SettingsSlider
+                label="Hover Preview Size"
+                value={hoverPreviewSize ?? 1.0}
+                min={0.5}
+                max={1.5}
+                step={0.05}
+                suffix="x"
+                disabled={!showHoverPreview}
+                onChange={(v) => g().setHoverPreviewSize?.(v)}
+              />
+            </SettingsGroup>
+          </SettingsSection>
+        </SettingsPage>
       )
     },
     size: {
       title: 'Size',
       content: (
-        <div>
-          <div className="settings-section-subtitle">Nodes &amp; Menus</div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+        <SettingsPage>
+          <SettingsSection title="Nodes &amp; Menus">
+            <SettingsSlider
               label="Node Size"
               value={textSettings?.nodeScale ?? 1.0}
               min={0.5}
               max={2.0}
               step={0.05}
               suffix="x"
-              onChange={(v) => useGraphStore.getState().setNodeScale?.(v)}
+              onChange={(v) => g().setNodeScale?.(v)}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Plus Sign Size"
               value={textSettings?.plusSignScale ?? 1.0}
               min={0.25}
               max={3.0}
               step={0.05}
               suffix="x"
-              onChange={(v) => useGraphStore.getState().setPlusSignScale?.(v)}
+              onChange={(v) => g().setPlusSignScale?.(v)}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Pie Menu Size"
               value={textSettings?.pieMenuScale ?? 1.0}
               min={0.25}
               max={3.0}
               step={0.05}
               suffix="x"
-              onChange={(v) => useGraphStore.getState().setPieMenuScale?.(v)}
+              onChange={(v) => g().setPieMenuScale?.(v)}
             />
-          </div>
+          </SettingsSection>
 
-          <hr className="settings-section-divider" />
-
-          <div className="settings-section-subtitle">Text</div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+          <SettingsSection title="Text">
+            <SettingsSlider
               label="Font Size"
               value={textSettings?.fontSize ?? 1.0}
               min={0.7}
               max={2.0}
               step={0.05}
               suffix="x"
-              onChange={(v) => useGraphStore.getState().setTextFontSize?.(v)}
+              onChange={(v) => g().setTextFontSize?.(v)}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Line Spacing"
               value={textSettings?.lineSpacing ?? 0.85}
               min={0.7}
               max={2.0}
               step={0.05}
               suffix="x"
-              onChange={(v) => useGraphStore.getState().setTextLineSpacing?.(v)}
+              onChange={(v) => g().setTextLineSpacing?.(v)}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Group Title Size"
               value={textSettings?.groupTitleScale ?? 1.0}
               min={0.5}
               max={3.0}
               step={0.05}
               suffix="x"
-              onChange={(v) => useGraphStore.getState().setGroupTitleScale?.(v)}
+              onChange={(v) => g().setGroupTitleScale?.(v)}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Titles Grow With Groups
-              <div className="settings-row-description">Wider groups get larger titles.</div>
-            </div>
-            <Toggle
-              checked={!!textSettings?.groupTitleGrow}
-              onChange={(on) => useGraphStore.getState().setGroupTitleGrow?.(on)}
-            />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              label="Largest Title"
-              value={textSettings?.groupTitleGrowMax ?? 8.0}
-              min={1.25}
-              max={12.0}
-              step={0.05}
-              suffix="x"
-              disabled={!textSettings?.groupTitleGrow}
-              onChange={(v) => useGraphStore.getState().setGroupTitleGrowMax?.(v)}
-            />
-          </div>
+            <SettingsGroup>
+              <SettingsRow
+                title="Titles Grow With Groups"
+                description="Wider groups get larger titles."
+                control={<Toggle checked={!!textSettings?.groupTitleGrow} onChange={(on) => g().setGroupTitleGrow?.(on)} />}
+              />
+              <SettingsSlider
+                label="Largest Title"
+                value={textSettings?.groupTitleGrowMax ?? 8.0}
+                min={1.25}
+                max={12.0}
+                step={0.05}
+                suffix="x"
+                disabled={!textSettings?.groupTitleGrow}
+                onChange={(v) => g().setGroupTitleGrowMax?.(v)}
+              />
+            </SettingsGroup>
+          </SettingsSection>
 
-          <hr className="settings-section-divider" />
-
-          <div className="settings-section-subtitle">Connections</div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+          <SettingsSection title="Connections">
+            <SettingsSlider
               label="Label Size"
               value={connectionLabelSize}
               min={0.5}
@@ -506,668 +442,520 @@ const SettingsModal = ({ isVisible, onClose }) => {
               step={0.05}
               suffix="x"
               disabled={!showConnectionNames}
-              onChange={(v) => useGraphStore.getState().setConnectionLabelSize?.(v)}
+              onChange={(v) => g().setConnectionLabelSize?.(v)}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Connection Width"
               value={textSettings?.connectionWidth ?? 1.0}
               min={0.25}
               max={4.0}
               step={0.05}
               suffix="x"
-              onChange={(v) => useGraphStore.getState().setConnectionWidth?.(v)}
+              onChange={(v) => g().setConnectionWidth?.(v)}
             />
-          </div>
-        </div>
+          </SettingsSection>
+        </SettingsPage>
       )
     },
     panels: {
       title: 'Panels',
       content: (
-        <div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Thing Panel
-              <div className="settings-row-description">Show the bottom control panel when a single Thing is selected</div>
-            </div>
-            <Toggle
-              checked={showNodeControlPanel}
-              onChange={() => useGraphStore.getState().toggleShowNodeControlPanel?.()}
+        <SettingsPage>
+          <SettingsSection>
+            <SettingsRow
+              title="Thing Panel"
+              description="Show the bottom control panel when a single Thing is selected"
+              control={<Toggle checked={showNodeControlPanel} onChange={() => g().toggleShowNodeControlPanel?.()} />}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Multiple Things Panel
-              <div className="settings-row-description">Show the bottom control panel when multiple Things are selected</div>
-            </div>
-            <Toggle
-              checked={showMultipleNodesControlPanel}
-              onChange={() => useGraphStore.getState().toggleShowMultipleNodesControlPanel?.()}
+            <SettingsRow
+              title="Multiple Things Panel"
+              description="Show the bottom control panel when multiple Things are selected"
+              control={<Toggle checked={showMultipleNodesControlPanel} onChange={() => g().toggleShowMultipleNodesControlPanel?.()} />}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Connection Panel
-              <div className="settings-row-description">Show the bottom control panel when a connection is selected</div>
-            </div>
-            <Toggle
-              checked={showConnectionControlPanel}
-              onChange={() => useGraphStore.getState().toggleShowConnectionControlPanel?.()}
+            <SettingsRow
+              title="Connection Panel"
+              description="Show the bottom control panel when a connection is selected"
+              control={<Toggle checked={showConnectionControlPanel} onChange={() => g().toggleShowConnectionControlPanel?.()} />}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Group Panel
-              <div className="settings-row-description">Show the bottom control panel when a group is selected</div>
-            </div>
-            <Toggle
-              checked={showGroupControlPanel}
-              onChange={() => useGraphStore.getState().toggleShowGroupControlPanel?.()}
+            <SettingsRow
+              title="Group Panel"
+              description="Show the bottom control panel when a group is selected"
+              control={<Toggle checked={showGroupControlPanel} onChange={() => g().toggleShowGroupControlPanel?.()} />}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Equation Panel
-              <div className="settings-row-description">Show the bottom control panel when an equation is selected</div>
-            </div>
-            <Toggle
-              checked={showEquationControlPanel}
-              onChange={() => useGraphStore.getState().toggleShowEquationControlPanel?.()}
+            <SettingsRow
+              title="Equation Panel"
+              description="Show the bottom control panel when an equation is selected"
+              control={<Toggle checked={showEquationControlPanel} onChange={() => g().toggleShowEquationControlPanel?.()} />}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Abstraction Panel
-              <div className="settings-row-description">Show the bottom control panel when the abstraction carousel is open</div>
-            </div>
-            <Toggle
-              checked={showAbstractionControlPanel}
-              onChange={() => useGraphStore.getState().toggleShowAbstractionControlPanel?.()}
+            <SettingsRow
+              title="Abstraction Panel"
+              description="Show the bottom control panel when the abstraction carousel is open"
+              control={<Toggle checked={showAbstractionControlPanel} onChange={() => g().toggleShowAbstractionControlPanel?.()} />}
             />
-          </div>
-        </div>
+          </SettingsSection>
+        </SettingsPage>
       )
     },
     grid: {
       title: 'Grid',
       content: (
-        <div>
-          <div className="settings-row">
-            <div className="settings-row-label">Grid Mode</div>
-            <OptionGroup
-              options={[
-                { label: 'Off', value: 'off' },
-                { label: 'On Move', value: 'move' },
-                { label: 'Always', value: 'always' }
-              ]}
-              value={gridMode || 'off'}
-              onChange={(v) => useGraphStore.getState().setGridMode?.(v)}
+        <SettingsPage>
+          <SettingsSection>
+            <SettingsRow
+              title="Grid Mode"
+              control={(
+                <OptionGroup
+                  options={[
+                    { label: 'Off', value: 'off' },
+                    { label: 'On Move', value: 'move' },
+                    { label: 'Always', value: 'always' }
+                  ]}
+                  value={gridMode || 'off'}
+                  onChange={(v) => g().setGridMode?.(v)}
+                />
+              )}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">Grid Appearance</div>
-            <OptionGroup
-              options={[
-                { label: 'Lattice', value: 'lattice' },
-                { label: 'Dot', value: 'dot' }
-              ]}
-              value={gridAppearance || 'lattice'}
-              onChange={(v) => useGraphStore.getState().setGridAppearance?.(v)}
+            <SettingsRow
+              title="Grid Appearance"
+              control={(
+                <OptionGroup
+                  options={[
+                    { label: 'Lattice', value: 'lattice' },
+                    { label: 'Dot', value: 'dot' }
+                  ]}
+                  value={gridAppearance || 'lattice'}
+                  onChange={(v) => g().setGridAppearance?.(v)}
+                />
+              )}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Grid Size"
               value={gridSize || 200}
               min={20}
               max={400}
               step={5}
               suffix="px"
-              onChange={(v) => useGraphStore.getState().setGridSize?.(v)}
+              onChange={(v) => g().setGridSize?.(v)}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Snap to Grid
-              <div className="settings-row-description">When auto-layout aligns nodes to grid vertices</div>
-            </div>
-            <OptionGroup
-              options={[
-                { label: 'If Grid Enabled', value: 'if-enabled' },
-                { label: 'Always', value: 'always' },
-                { label: 'Never', value: 'never' }
-              ]}
-              value={gridSnapMode || 'if-enabled'}
-              onChange={(v) => useGraphStore.getState().setGridSnapMode?.(v)}
+            <SettingsRow
+              title="Snap to Grid"
+              description="When auto-layout aligns nodes to grid vertices"
+              control={(
+                <OptionGroup
+                  options={[
+                    { label: 'If Grid Enabled', value: 'if-enabled' },
+                    { label: 'Always', value: 'always' },
+                    { label: 'Never', value: 'never' }
+                  ]}
+                  value={gridSnapMode || 'if-enabled'}
+                  onChange={(v) => g().setGridSnapMode?.(v)}
+                />
+              )}
             />
-          </div>
-        </div>
+          </SettingsSection>
+        </SettingsPage>
       )
     },
     connections: {
       title: 'Connections',
       content: (
-        <div>
+        <SettingsPage>
           {/* Each routing style brings its own one control, and it belongs
               directly under the style that reveals it rather than stranded at
               the foot of the page where it used to sit. */}
-          <div className="settings-section-subtitle">Routing</div>
-          <div className="settings-row">
-            <div className="settings-row-label">Routing Style</div>
-            <OptionGroup
-              options={[
-                { label: 'Straight', value: 'straight' },
-                { label: 'Lombardi', value: 'lombardi' },
-                { label: 'Manhattan', value: 'manhattan' },
-                { label: 'Clean', value: 'clean' }
-              ]}
-              value={routingStyle || 'straight'}
-              onChange={(v) => useGraphStore.getState().setRoutingStyle?.(v)}
-            />
-          </div>
-          {routingStyle === 'lombardi' && (
-            <div className="settings-slider-row">
-              <MaroonSlider
-                label="Arc Curvature"
-                value={lombardiCurvature}
-                min={0}
-                max={2}
-                step={0.05}
-                suffix="x"
-                onChange={(v) => useGraphStore.getState().setLombardiCurvature?.(v)}
+          <SettingsSection title="Routing">
+            <SettingsGroup>
+              <SettingsRow
+                title="Routing Style"
+                control={(
+                  <OptionGroup
+                    options={[
+                      { label: 'Straight', value: 'straight' },
+                      { label: 'Lombardi', value: 'lombardi' },
+                      { label: 'Manhattan', value: 'manhattan' },
+                      { label: 'Clean', value: 'clean' }
+                    ]}
+                    value={routingStyle || 'straight'}
+                    onChange={(v) => g().setRoutingStyle?.(v)}
+                  />
+                )}
               />
-            </div>
-          )}
-          {routingStyle === 'manhattan' && (
-            <div className="settings-row">
-              <div className="settings-row-label">
-                Bends
-                <div className="settings-row-description">How many corners a routed connection may turn</div>
-              </div>
-              <OptionGroup
-                options={[
-                  { label: 'Auto', value: 'auto' },
-                  { label: 'One', value: 'one' },
-                  { label: 'Two', value: 'two' }
-                ]}
-                value={manhattanBends}
-                onChange={(v) => useGraphStore.getState().setManhattanBends?.(v)}
-              />
-            </div>
-          )}
-          {routingStyle === 'clean' && (
-            <div className="settings-slider-row">
-              <MaroonSlider
-                label="Connection Spacing"
-                value={cleanLaneSpacing || 200}
-                min={100}
-                max={400}
-                step={10}
-                suffix="px"
-                onChange={(v) => useGraphStore.getState().setCleanLaneSpacing?.(v)}
-              />
-            </div>
-          )}
-          <div className="settings-slider-row">
-            <MaroonSlider
+              {routingStyle === 'lombardi' && (
+                <SettingsSlider
+                  label="Arc Curvature"
+                  value={lombardiCurvature}
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  suffix="x"
+                  onChange={(v) => g().setLombardiCurvature?.(v)}
+                />
+              )}
+              {routingStyle === 'manhattan' && (
+                <SettingsRow
+                  title="Bends"
+                  description="How many corners a routed connection may turn"
+                  control={(
+                    <OptionGroup
+                      options={[
+                        { label: 'Auto', value: 'auto' },
+                        { label: 'One', value: 'one' },
+                        { label: 'Two', value: 'two' }
+                      ]}
+                      value={manhattanBends}
+                      onChange={(v) => g().setManhattanBends?.(v)}
+                    />
+                  )}
+                />
+              )}
+              {routingStyle === 'clean' && (
+                <SettingsSlider
+                  label="Connection Spacing"
+                  value={cleanLaneSpacing || 200}
+                  min={100}
+                  max={400}
+                  step={10}
+                  suffix="px"
+                  onChange={(v) => g().setCleanLaneSpacing?.(v)}
+                />
+              )}
+            </SettingsGroup>
+            <SettingsSlider
               label="Multi Connection Curve"
               value={multiConnectionCurve}
               min={0}
               max={3.0}
               step={0.05}
               suffix="x"
-              onChange={(v) => useGraphStore.getState().setMultiConnectionCurve?.(v)}
+              onChange={(v) => g().setMultiConnectionCurve?.(v)}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Connection Width"
               value={textSettings?.connectionWidth ?? 1.0}
               min={0.25}
               max={4.0}
               step={0.05}
               suffix="x"
-              onChange={(v) => useGraphStore.getState().setConnectionWidth?.(v)}
+              onChange={(v) => g().setConnectionWidth?.(v)}
             />
-          </div>
+          </SettingsSection>
 
-          <hr className="settings-section-divider" />
-
-          <div className="settings-section-subtitle">Labels</div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Show Connection Names
-              <div className="settings-row-description">Display labels on connections</div>
-            </div>
-            <Toggle
-              checked={!!showConnectionNames}
-              onChange={() => useGraphStore.getState().toggleShowConnectionNames?.()}
+          <SettingsSection title="Labels">
+            <SettingsGroup>
+              <SettingsRow
+                title="Show Connection Names"
+                description="Display labels on connections"
+                control={<Toggle checked={!!showConnectionNames} onChange={() => g().toggleShowConnectionNames?.()} />}
+              />
+              <SettingsSlider
+                label="Label Size"
+                value={connectionLabelSize}
+                min={0.5}
+                max={2.0}
+                step={0.05}
+                suffix="x"
+                disabled={!showConnectionNames}
+                onChange={(v) => g().setConnectionLabelSize?.(v)}
+              />
+            </SettingsGroup>
+            <SettingsRow
+              title="Label Color"
+              control={(
+                <OptionGroup
+                  options={[
+                    { label: 'Always Light', value: 'light' },
+                    { label: 'Connection Color', value: 'connection' },
+                    { label: 'Theme', value: 'theme' }
+                  ]}
+                  value={connectionLabelColorMode}
+                  onChange={(v) => g().setConnectionLabelColorMode?.(v)}
+                />
+              )}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              label="Label Size"
-              value={connectionLabelSize}
-              min={0.5}
-              max={2.0}
-              step={0.05}
-              suffix="x"
-              disabled={!showConnectionNames}
-              onChange={(v) => useGraphStore.getState().setConnectionLabelSize?.(v)}
+            <SettingsRow
+              title="Label Ring"
+              control={<Toggle checked={!!connectionLabelOuterRing} onChange={() => g().toggleConnectionLabelOuterRing?.()} />}
+              slider={{
+                ariaLabel: 'Label Ring Width',
+                value: connectionLabelRingWidth,
+                min: CONNECTION_LABEL_RING_WIDTH_MIN,
+                max: CONNECTION_LABEL_RING_WIDTH_MAX,
+                step: 0.05,
+                suffix: 'x',
+                disabled: !connectionLabelOuterRing,
+                onChange: (v) => g().setConnectionLabelRingWidth?.(v)
+              }}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">Label Color</div>
-            <OptionGroup
-              options={[
-                { label: 'Always Light', value: 'light' },
-                { label: 'Connection Color', value: 'connection' },
-                { label: 'Theme', value: 'theme' }
-              ]}
-              value={connectionLabelColorMode}
-              onChange={(v) => useGraphStore.getState().setConnectionLabelColorMode?.(v)}
+            <SettingsRow
+              title="Truncate Long Labels"
+              description="Ends a name too long for its connection in an ellipsis instead of letting it overhang"
+              control={(
+                <Toggle
+                  checked={!!connectionLabelTruncate}
+                  disabled={!showConnectionNames}
+                  onChange={() => g().toggleConnectionLabelTruncate?.()}
+                />
+              )}
             />
-          </div>
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">Label Ring</div>
-            <Toggle
-              checked={!!connectionLabelOuterRing}
-              onChange={() => useGraphStore.getState().toggleConnectionLabelOuterRing?.()}
-            />
-          </div>
-          <div className="settings-slider-row settings-slider-row--unlabeled">
-            <MaroonSlider
-              ariaLabel="Label Ring Width"
-              value={connectionLabelRingWidth}
-              min={CONNECTION_LABEL_RING_WIDTH_MIN}
-              max={CONNECTION_LABEL_RING_WIDTH_MAX}
-              step={0.05}
-              suffix="x"
-              disabled={!connectionLabelOuterRing}
-              onChange={(v) => useGraphStore.getState().setConnectionLabelRingWidth?.(v)}
-            />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Truncate Long Labels
-              <div className="settings-row-description">Ends a name too long for its connection in an ellipsis instead of letting it overhang</div>
-            </div>
-            <Toggle
-              checked={!!connectionLabelTruncate}
-              disabled={!showConnectionNames}
-              onChange={() => useGraphStore.getState().toggleConnectionLabelTruncate?.()}
-            />
-          </div>
-
-          <hr className="settings-section-divider" />
+          </SettingsSection>
 
           {/* Both of these trade some part of how labels look for how cheaply
               they draw, which is what separates them from the group above
               rather than any difference in what they act on. */}
-          <div className="settings-section-subtitle">Performance</div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Fade Labels While Moving
-              <div className="settings-row-description">Hides connection labels while panning or zooming, where they cost the most to draw</div>
-            </div>
-            <OptionGroup
-              options={[
-                { label: 'Off', value: 'off' },
-                { label: 'Large Webs', value: 'large' },
-                { label: 'Always', value: 'always' }
-              ]}
-              value={connectionLabelMoveFade}
-              onChange={(v) => useGraphStore.getState().setConnectionLabelMoveFade?.(v)}
+          <SettingsSection title="Performance">
+            <SettingsRow
+              title="Fade Labels While Moving"
+              description="Hides connection labels while panning or zooming, where they cost the most to draw"
+              control={(
+                <OptionGroup
+                  options={[
+                    { label: 'Off', value: 'off' },
+                    { label: 'Large Webs', value: 'large' },
+                    { label: 'Always', value: 'always' }
+                  ]}
+                  value={connectionLabelMoveFade}
+                  onChange={(v) => g().setConnectionLabelMoveFade?.(v)}
+                />
+              )}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Rasterize Labels
-              <div className="settings-row-description">Pre-renders connection labels, saving processing time.</div>
-            </div>
-            <Toggle
-              checked={!!connectionLabelSprites}
-              disabled={!showConnectionNames}
-              onChange={() => useGraphStore.getState().toggleConnectionLabelSprites?.()}
+            <SettingsRow
+              title="Rasterize Labels"
+              description="Pre-renders connection labels, saving processing time."
+              control={(
+                <Toggle
+                  checked={!!connectionLabelSprites}
+                  disabled={!showConnectionNames}
+                  onChange={() => g().toggleConnectionLabelSprites?.()}
+                />
+              )}
             />
-          </div>
-        </div>
+          </SettingsSection>
+        </SettingsPage>
       )
     },
     keyboard: {
       title: 'Input',
       content: (
-        <div>
-          <div className="settings-section-subtitle">Touch</div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+        <SettingsPage>
+          <SettingsSection title="Touch">
+            <SettingsSlider
               label="Zoom Sensitivity"
               value={touchSettings?.zoomSensitivity ?? 0.7}
               min={0.1}
               max={1.0}
               step={0.05}
-              onChange={(v) => useGraphStore.getState().setTouchZoomSensitivity?.(v)}
-              suffix=""
+              onChange={(v) => g().setTouchZoomSensitivity?.(v)}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Pan Sensitivity"
               value={touchSettings?.panSensitivity ?? 0.5}
               min={0.1}
               max={1.0}
               step={0.05}
-              onChange={(v) => useGraphStore.getState().setTouchPanSensitivity?.(v)}
-              suffix=""
+              onChange={(v) => g().setTouchPanSensitivity?.(v)}
             />
-          </div>
-          {/* Zoom before pan, same as the Trackpad section below. The store
-              names are older than these labels: the touch zoom glide is
-              `pinchGlide*` and the touch pan glide is the unqualified
-              `glide*`. */}
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">
-              Zoom Glide
-              <div className="settings-row-description">Keep zooming with momentum after you release a two-finger pinch</div>
-            </div>
-            <Toggle
-              checked={!!touchPinchGlideEnabled}
-              onChange={() => useGraphStore.getState().toggleTouchPinchGlide?.()}
+            {/* Zoom before pan, same as the Trackpad section below. The store
+                names are older than these labels: the touch zoom glide is
+                `pinchGlide*` and the touch pan glide is the unqualified
+                `glide*`. */}
+            <SettingsRow
+              title="Zoom Glide"
+              description="Keep zooming with momentum after you release a two-finger pinch"
+              control={<Toggle checked={!!touchPinchGlideEnabled} onChange={() => g().toggleTouchPinchGlide?.()} />}
+              slider={{
+                ariaLabel: 'Touch Zoom Glide Strength',
+                value: touchPinchGlideStrength ?? 0.5,
+                min: 0.1,
+                max: 1.0,
+                step: 0.05,
+                disabled: !touchPinchGlideEnabled,
+                onChange: (v) => g().setTouchPinchGlideStrength?.(v)
+              }}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              value={touchPinchGlideStrength ?? 0.5}
-              min={0.1}
-              max={1.0}
-              step={0.05}
-              onChange={(v) => useGraphStore.getState().setTouchPinchGlideStrength?.(v)}
-              disabled={!touchPinchGlideEnabled}
-              suffix=""
+            <SettingsRow
+              title="Pan Glide"
+              description="Keep panning with momentum after you flick and lift your finger"
+              control={<Toggle checked={!!touchGlideEnabled} onChange={() => g().toggleTouchGlide?.()} />}
+              slider={{
+                ariaLabel: 'Touch Pan Glide Strength',
+                value: touchGlideStrength ?? 0.5,
+                min: 0.1,
+                max: 1.0,
+                step: 0.05,
+                disabled: !touchGlideEnabled,
+                onChange: (v) => g().setTouchGlideStrength?.(v)
+              }}
             />
-          </div>
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">
-              Pan Glide
-              <div className="settings-row-description">Keep panning with momentum after you flick and lift your finger</div>
-            </div>
-            <Toggle
-              checked={!!touchGlideEnabled}
-              onChange={() => useGraphStore.getState().toggleTouchGlide?.()}
-            />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              value={touchGlideStrength ?? 0.5}
-              min={0.1}
-              max={1.0}
-              step={0.05}
-              onChange={(v) => useGraphStore.getState().setTouchGlideStrength?.(v)}
-              disabled={!touchGlideEnabled}
-              suffix=""
-            />
-          </div>
+          </SettingsSection>
 
-          <hr className="settings-section-divider" />
-
-          <div className="settings-section-subtitle">Trackpad</div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+          <SettingsSection title="Trackpad">
+            <SettingsSlider
               label="Zoom Sensitivity"
               value={trackpadZoomSensitivity ?? 0.5}
               min={0.1}
               max={1.0}
               step={0.05}
-              onChange={(v) => useGraphStore.getState().setTrackpadZoomSensitivity?.(v)}
-              suffix=""
+              onChange={(v) => g().setTrackpadZoomSensitivity?.(v)}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Pan Sensitivity"
               value={trackpadPanSensitivity ?? 0.5}
               min={0.1}
               max={1.0}
               step={0.05}
-              onChange={(v) => useGraphStore.getState().setTrackpadPanSensitivity?.(v)}
-              suffix=""
+              onChange={(v) => g().setTrackpadPanSensitivity?.(v)}
             />
-          </div>
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">
-              Zoom Glide
-              <div className="settings-row-description">Keep zooming with momentum after you stop a trackpad pinch</div>
-            </div>
-            <Toggle
-              checked={!!trackpadZoomGlideEnabled}
-              onChange={() => useGraphStore.getState().toggleTrackpadZoomGlide?.()}
+            <SettingsRow
+              title="Zoom Glide"
+              description="Keep zooming with momentum after you stop a trackpad pinch"
+              control={<Toggle checked={!!trackpadZoomGlideEnabled} onChange={() => g().toggleTrackpadZoomGlide?.()} />}
+              slider={{
+                ariaLabel: 'Trackpad Zoom Glide Strength',
+                value: trackpadZoomGlideStrength ?? 0.5,
+                min: 0.1,
+                max: 1.0,
+                step: 0.05,
+                disabled: !trackpadZoomGlideEnabled,
+                onChange: (v) => g().setTrackpadZoomGlideStrength?.(v)
+              }}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              value={trackpadZoomGlideStrength ?? 0.5}
-              min={0.1}
-              max={1.0}
-              step={0.05}
-              onChange={(v) => useGraphStore.getState().setTrackpadZoomGlideStrength?.(v)}
-              disabled={!trackpadZoomGlideEnabled}
-              suffix=""
+            <SettingsRow
+              title="Pan Glide"
+              description="Keep panning with momentum after you lift a two-finger swipe"
+              control={<Toggle checked={!!trackpadPanGlideEnabled} onChange={() => g().toggleTrackpadPanGlide?.()} />}
+              slider={{
+                ariaLabel: 'Trackpad Pan Glide Strength',
+                value: trackpadPanGlideStrength ?? TRACKPAD_PAN_GLIDE_STRENGTH_DEFAULT,
+                min: 0.1,
+                max: 1.0,
+                step: 0.05,
+                disabled: !trackpadPanGlideEnabled,
+                onChange: (v) => g().setTrackpadPanGlideStrength?.(v)
+              }}
             />
-          </div>
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">
-              Pan Glide
-              <div className="settings-row-description">Keep panning with momentum after you lift a two-finger swipe</div>
-            </div>
-            <Toggle
-              checked={!!trackpadPanGlideEnabled}
-              onChange={() => useGraphStore.getState().toggleTrackpadPanGlide?.()}
-            />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              value={trackpadPanGlideStrength ?? TRACKPAD_PAN_GLIDE_STRENGTH_DEFAULT}
-              min={0.1}
-              max={1.0}
-              step={0.05}
-              onChange={(v) => useGraphStore.getState().setTrackpadPanGlideStrength?.(v)}
-              disabled={!trackpadPanGlideEnabled}
-              suffix=""
-            />
-          </div>
+          </SettingsSection>
 
-          <hr className="settings-section-divider" />
+          <SettingsSection title="Mouse">
+            <SettingsRow
+              title="Pan Glide"
+              description="Keep panning with momentum after you release a click-drag pan"
+              control={<Toggle checked={!!mouseGlideEnabled} onChange={() => g().toggleMouseGlide?.()} />}
+              slider={{
+                ariaLabel: 'Mouse Pan Glide Strength',
+                value: mouseGlideStrength ?? 0.5,
+                min: 0.1,
+                max: 1.0,
+                step: 0.05,
+                disabled: !mouseGlideEnabled,
+                onChange: (v) => g().setMouseGlideStrength?.(v)
+              }}
+            />
+            <SettingsRow
+              title="Hold Middle Click to Zoom"
+              description="Press and drag with the middle mouse button to zoom in and out"
+              control={<Toggle checked={!!middleMouseZoomEnabled} onChange={() => g().toggleMiddleMouseZoom?.()} />}
+            />
+          </SettingsSection>
 
-          <div className="settings-section-subtitle">Mouse</div>
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">
-              Pan Glide
-              <div className="settings-row-description">Keep panning with momentum after you release a click-drag pan</div>
-            </div>
-            <Toggle
-              checked={!!mouseGlideEnabled}
-              onChange={() => useGraphStore.getState().toggleMouseGlide?.()}
-            />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              value={mouseGlideStrength ?? 0.5}
-              min={0.1}
-              max={1.0}
-              step={0.05}
-              onChange={(v) => useGraphStore.getState().setMouseGlideStrength?.(v)}
-              disabled={!mouseGlideEnabled}
-              suffix=""
-            />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Hold Middle Click to Zoom
-              <div className="settings-row-description">Press and drag with the middle mouse button to zoom in and out</div>
-            </div>
-            <Toggle
-              checked={!!middleMouseZoomEnabled}
-              onChange={() => useGraphStore.getState().toggleMiddleMouseZoom?.()}
-            />
-          </div>
-          <hr className="settings-section-divider" />
-
-          <div className="settings-section-subtitle">Keyboard</div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+          <SettingsSection title="Keyboard">
+            <SettingsSlider
               label="Zoom Sensitivity"
               value={keyboardSettings?.zoomSensitivity ?? 0.5}
               min={0.1}
               max={1.0}
               step={0.05}
-              onChange={(v) => useGraphStore.getState().setKeyboardZoomSensitivity?.(v)}
-              suffix=""
+              onChange={(v) => g().setKeyboardZoomSensitivity?.(v)}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Pan Sensitivity"
               value={keyboardSettings?.panSensitivity ?? 0.5}
               min={0.1}
               max={1.0}
               step={0.05}
-              onChange={(v) => useGraphStore.getState().setKeyboardPanSensitivity?.(v)}
-              suffix=""
+              onChange={(v) => g().setKeyboardPanSensitivity?.(v)}
             />
-          </div>
+          </SettingsSection>
 
-          <hr className="settings-section-divider" />
-
-          <div className="settings-section-subtitle">Dragging</div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+          <SettingsSection title="Dragging">
+            <SettingsSlider
               label="Lift Delay"
+              description="How long to hold before a node is picked up for dragging"
               value={nodeLiftDelay ?? 250}
               min={50}
               max={600}
               step={25}
               suffix="ms"
-              onChange={(v) => useGraphStore.getState().setNodeLiftDelay?.(v)}
+              onChange={(v) => g().setNodeLiftDelay?.(v)}
             />
-          </div>
-          <div className="settings-row-description" style={{ marginTop: '-8px', marginBottom: '12px', fontSize: '0.78em', color: 'var(--text-secondary, #888)' }}>
-            How long to hold before a node is picked up for dragging
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Edge Pan While Dragging Nodes
-              <div className="settings-row-description">Automatically pan the canvas when the pointer reaches the viewport edge while moving a Thing. Applies to mouse and touch.</div>
-            </div>
-            <Toggle
-              checked={!!nodeDragEdgePanEnabled}
-              onChange={() => useGraphStore.getState().toggleNodeDragEdgePan?.()}
+            <SettingsRow
+              title="Edge Pan While Dragging Nodes"
+              description="Automatically pan the canvas when the pointer reaches the viewport edge while moving a Thing. Applies to mouse and touch."
+              control={<Toggle checked={!!nodeDragEdgePanEnabled} onChange={() => g().toggleNodeDragEdgePan?.()} />}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Edge Pan While Drawing Connections
-              <div className="settings-row-description">Automatically pan the canvas when the pointer reaches the viewport edge while drawing a connection. Applies to mouse and touch.</div>
-            </div>
-            <Toggle
-              checked={!!connectionDrawEdgePanEnabled}
-              onChange={() => useGraphStore.getState().toggleConnectionDrawEdgePan?.()}
+            <SettingsRow
+              title="Edge Pan While Drawing Connections"
+              description="Automatically pan the canvas when the pointer reaches the viewport edge while drawing a connection. Applies to mouse and touch."
+              control={<Toggle checked={!!connectionDrawEdgePanEnabled} onChange={() => g().toggleConnectionDrawEdgePan?.()} />}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Edge Pan While Box Selecting
-              <div className="settings-row-description">Automatically pan the canvas when the pointer reaches the viewport edge while dragging a selection box.</div>
-            </div>
-            <Toggle
-              checked={!!marqueeEdgePanEnabled}
-              onChange={() => useGraphStore.getState().toggleMarqueeEdgePan?.()}
+            <SettingsRow
+              title="Edge Pan While Box Selecting"
+              description="Automatically pan the canvas when the pointer reaches the viewport edge while dragging a selection box."
+              control={<Toggle checked={!!marqueeEdgePanEnabled} onChange={() => g().toggleMarqueeEdgePan?.()} />}
             />
-          </div>
-
-          <hr className="settings-section-divider" />
+          </SettingsSection>
 
           {/* A toggle over its own amount, laid out the way the glide settings
-              above are: an attached header row, then the bar it governs. */}
-          <div className="settings-section-subtitle">Zoom</div>
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">
-              Zoom on Drag
-              <div className="settings-row-description">Zoom out when dragging a node</div>
-            </div>
-            <Toggle
-              checked={!!dragZoomEnabled}
-              onChange={() => useGraphStore.getState().toggleDragZoomEnabled?.()}
+              above are: the row, then the bar it governs. */}
+          <SettingsSection title="Zoom">
+            <SettingsRow
+              title="Zoom on Drag"
+              description="Zoom out when dragging a node"
+              control={<Toggle checked={!!dragZoomEnabled} onChange={() => g().toggleDragZoomEnabled?.()} />}
+              slider={{
+                ariaLabel: 'Zoom on Drag Amount',
+                value: dragZoomAmount ?? 0.45,
+                min: 0.0,
+                max: 0.9,
+                step: 0.05,
+                disabled: !dragZoomEnabled,
+                onChange: (v) => g().setDragZoomAmount?.(v)
+              }}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              value={dragZoomAmount ?? 0.45}
-              min={0.0}
-              max={0.9}
-              step={0.05}
-              onChange={(v) => useGraphStore.getState().setDragZoomAmount?.(v)}
-              disabled={!dragZoomEnabled}
-              suffix=""
-            />
-          </div>
-
-          <hr className="settings-section-divider" />
+          </SettingsSection>
 
           {/* What selecting something frames, each on its own, over one shared
               tightness: a Thing (with its pie), a connection (its menu), a
               Thing-group or equation (the whole group with its menu). */}
-          <div className="settings-section-subtitle">Zoom on Select</div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Things
-              <div className="settings-row-description">Frame a single Thing when you select it. Ignored when multiple Things are selected.</div>
-            </div>
-            <Toggle
-              checked={!!focusOnSelectEnabled}
-              onChange={() => useGraphStore.getState().toggleFocusOnSelectEnabled?.()}
+          <SettingsSection title="Zoom on Select">
+            <SettingsRow
+              title="Things"
+              description="Frame a single Thing when you select it. Ignored when multiple Things are selected."
+              control={<Toggle checked={!!focusOnSelectEnabled} onChange={() => g().toggleFocusOnSelectEnabled?.()} />}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Connections
-              <div className="settings-row-description">Frame a connection's menu when you select it.</div>
-            </div>
-            <Toggle
-              checked={!!focusOnSelectConnectionsEnabled}
-              onChange={() => useGraphStore.getState().toggleFocusOnSelectConnectionsEnabled?.()}
+            <SettingsRow
+              title="Connections"
+              description="Frame a connection's menu when you select it."
+              control={<Toggle checked={!!focusOnSelectConnectionsEnabled} onChange={() => g().toggleFocusOnSelectConnectionsEnabled?.()} />}
             />
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Groups and Equations
-              <div className="settings-row-description">Frame the whole group when you select it.</div>
-            </div>
-            <Toggle
-              checked={!!focusOnSelectGroupsEnabled}
-              onChange={() => useGraphStore.getState().toggleFocusOnSelectGroupsEnabled?.()}
+            <SettingsRow
+              title="Groups and Equations"
+              description="Frame the whole group when you select it."
+              control={<Toggle checked={!!focusOnSelectGroupsEnabled} onChange={() => g().toggleFocusOnSelectGroupsEnabled?.()} />}
             />
-          </div>
-          <div className="settings-row settings-row--attached">
-            <div className="settings-row-label">
-              Tightness
-              <div className="settings-row-description">How closely selecting frames what you picked.</div>
-            </div>
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              value={focusOnSelectZoomAmount ?? 1.0}
-              min={0.5}
-              max={1.5}
-              step={0.05}
-              suffix="x"
-              disabled={!focusOnSelectEnabled && !focusOnSelectConnectionsEnabled && !focusOnSelectGroupsEnabled}
-              onChange={(v) => useGraphStore.getState().setFocusOnSelectZoomAmount?.(v)}
+            <SettingsRow
+              title="Tightness"
+              description="How closely selecting frames what you picked."
+              slider={{
+                value: focusOnSelectZoomAmount ?? 1.0,
+                min: 0.5,
+                max: 1.5,
+                step: 0.05,
+                suffix: 'x',
+                disabled: !focusOnSelectEnabled && !focusOnSelectConnectionsEnabled && !focusOnSelectGroupsEnabled,
+                onChange: (v) => g().setFocusOnSelectZoomAmount?.(v)
+              }}
             />
-          </div>
-
-          <hr className="settings-section-divider" />
+          </SettingsSection>
 
           {/* A connected controller switches the canvas into a discrete mode —
               a fixed screen-centre crosshair that the world moves under, rather
@@ -1175,119 +963,103 @@ const SettingsModal = ({ isVisible, onClose }) => {
               on: it engages the moment a pad is actually used and hands back to
               the mouse as soon as the mouse moves. Only the scheme is a choice,
               and there is exactly one of those so far. */}
-          <div className="settings-section-subtitle">Controller</div>
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Control Scheme
-              <div className="settings-row-description">Button layout for a connected game controller. Controller mode engages automatically when you use one.</div>
-            </div>
-            <OptionGroup
-              options={[
-                { label: 'Default', value: 'default' }
-              ]}
-              value={gamepadScheme || 'default'}
-              onChange={(v) => useGraphStore.getState().setGamepadScheme?.(v)}
+          <SettingsSection title="Controller">
+            <SettingsRow
+              title="Control Scheme"
+              description="Button layout for a connected game controller. Controller mode engages automatically when you use one."
+              control={(
+                <OptionGroup
+                  options={[{ label: 'Default', value: 'default' }]}
+                  value={gamepadScheme || 'default'}
+                  onChange={(v) => g().setGamepadScheme?.(v)}
+                />
+              )}
             />
-          </div>
-          {/* Zoom before pan, and on the same 0.1-1.0 scale, because that is
-              the shape the Touch, Trackpad and Mouse sections above use. A
-              number learned in one of them should still mean something here. */}
-          <div className="settings-slider-row">
-            <MaroonSlider
+            {/* Zoom before pan, and on the same 0.1-1.0 scale, because that is
+                the shape the Touch, Trackpad and Mouse sections above use. A
+                number learned in one of them should still mean something here. */}
+            <SettingsSlider
               label="Zoom Sensitivity"
               value={gamepadTuning.zoomSensitivity ?? 0.5}
               min={0.1}
               max={1.0}
               step={0.05}
-              onChange={(v) => useGraphStore.getState().setGamepadTuning?.('zoomSensitivity', v)}
-              suffix=""
+              onChange={(v) => g().setGamepadTuning?.('zoomSensitivity', v)}
             />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
+            <SettingsSlider
               label="Pan Sensitivity"
               value={gamepadTuning.panSensitivity ?? 0.5}
               min={0.1}
               max={1.0}
               step={0.05}
-              onChange={(v) => useGraphStore.getState().setGamepadTuning?.('panSensitivity', v)}
-              suffix=""
+              onChange={(v) => g().setGamepadTuning?.('panSensitivity', v)}
             />
-          </div>
-          {/* How fast a held direction repeats when walking menus, lists and
-              panels. A sensitivity in the same sense as the two above — how
-              much a given input produces — even though what it scales is a
-              rate of repeats rather than a distance. */}
-          <div className="settings-slider-row">
-            <MaroonSlider
+            {/* How fast a held direction repeats when walking menus, lists and
+                panels. A sensitivity in the same sense as the two above — how
+                much a given input produces — even though what it scales is a
+                rate of repeats rather than a distance. */}
+            <SettingsSlider
               label="Menu Repeat Speed"
               value={gamepadTuning.menuRepeatSensitivity ?? 0.5}
               min={0.1}
               max={1.0}
               step={0.05}
-              onChange={(v) => useGraphStore.getState().setGamepadTuning?.('menuRepeatSensitivity', v)}
-              suffix=""
+              onChange={(v) => g().setGamepadTuning?.('menuRepeatSensitivity', v)}
             />
-          </div>
-          {/* The one number here that is NOT on the 0.1-1.0 scale, on purpose.
-              A deadzone is a measurement of the hardware rather than a
-              preference about response: sticks wear, and a drifting one needs
-              this raised until the drift stops. Stated in the units the
-              controller itself reports. */}
-          <div className="settings-slider-row">
-            <MaroonSlider
+            {/* The one number here that is NOT on the 0.1-1.0 scale, on purpose.
+                A deadzone is a measurement of the hardware rather than a
+                preference about response: sticks wear, and a drifting one needs
+                this raised until the drift stops. Stated in the units the
+                controller itself reports. */}
+            <SettingsSlider
               label="Stick Deadzone"
               value={gamepadTuning.stickDeadzone ?? 0.18}
               min={0.02}
               max={0.45}
               step={0.01}
-              onChange={(v) => useGraphStore.getState().setGamepadTuning?.('stickDeadzone', v)}
-              suffix=""
+              onChange={(v) => g().setGamepadTuning?.('stickDeadzone', v)}
             />
-          </div>
-          {/* The reticle sits ON what it is aiming at, so its size is a trade
-              against how much of the thing underneath it covers — which is a
-              matter of display and taste rather than something to hardcode. */}
-          <div className="settings-slider-row">
-            <MaroonSlider
+            {/* The reticle sits ON what it is aiming at, so its size is a trade
+                against how much of the thing underneath it covers — which is a
+                matter of display and taste rather than something to hardcode. */}
+            <SettingsSlider
               label="Crosshair Size"
               value={gamepadTuning.crosshairScale ?? 1.0}
               min={0.5}
               max={2.5}
               step={0.1}
               suffix="x"
-              onChange={(v) => useGraphStore.getState().setGamepadTuning?.('crosshairScale', v)}
+              onChange={(v) => g().setGamepadTuning?.('crosshairScale', v)}
             />
-          </div>
-          {/* Which control holds the resize. Hold it and push the stick on that
-              side; a tap does what the control does otherwise — stick clicks
-              toggle their panel, bumpers step through open webs. */}
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Panel Resize Control
-              <div className="settings-row-description">Hold and push the stick sideways to resize that side's panel. Stick clicks keep the thumb on one control; bumpers leave the stick its full range.</div>
-            </div>
-            <OptionGroup
-              options={[
-                { label: 'Stick Click', value: 'stick' },
-                { label: 'Bumper', value: 'bumper' }
-              ]}
-              value={gamepadPanelResizeBinding || 'stick'}
-              onChange={(v) => useGraphStore.getState().setGamepadPanelResizeBinding?.(v)}
-            />
-          </div>
-          <div className="settings-slider-row">
-            <MaroonSlider
-              label="Panel Resize Sensitivity"
-              value={gamepadTuning.panelResizeSensitivity ?? 0.5}
-              min={0.1}
-              max={1.0}
-              step={0.05}
-              onChange={(v) => useGraphStore.getState().setGamepadTuning?.('panelResizeSensitivity', v)}
-              suffix=""
-            />
-          </div>
-        </div>
+            {/* Which control holds the resize. Hold it and push the stick on that
+                side; a tap does what the control does otherwise — stick clicks
+                toggle their panel, bumpers step through open webs. */}
+            <SettingsGroup>
+              <SettingsRow
+                title="Panel Resize Control"
+                description="Hold and push the stick sideways to resize that side's panel. Stick clicks keep the thumb on one control; bumpers leave the stick its full range."
+                control={(
+                  <OptionGroup
+                    options={[
+                      { label: 'Stick Click', value: 'stick' },
+                      { label: 'Bumper', value: 'bumper' }
+                    ]}
+                    value={gamepadPanelResizeBinding || 'stick'}
+                    onChange={(v) => g().setGamepadPanelResizeBinding?.(v)}
+                  />
+                )}
+              />
+              <SettingsSlider
+                label="Panel Resize Sensitivity"
+                value={gamepadTuning.panelResizeSensitivity ?? 0.5}
+                min={0.1}
+                max={1.0}
+                step={0.05}
+                onChange={(v) => g().setGamepadTuning?.('panelResizeSensitivity', v)}
+              />
+            </SettingsGroup>
+          </SettingsSection>
+        </SettingsPage>
       )
     },
     data: {
@@ -1301,129 +1073,109 @@ const SettingsModal = ({ isVisible, onClose }) => {
     about: {
       title: 'About',
       content: (
-        <div>
-          <div style={{ marginBottom: '16px' }}>
-            <span style={{
-              fontSize: '1.4rem',
-              fontWeight: 'bold',
-              color: theme.canvas.brandText
-            }}>
-              Redstring
-            </span>
-            {/* Also the way in to the Debug page, and the only way in on a
-                phone. Styled as plain text — it is meant to be found, not
-                advertised. */}
-            <span
-              role="button"
-              tabIndex={0}
-              onClick={registerAboutTap}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); registerAboutTap(); } }}
-              style={{
-                fontSize: '0.75rem',
+        <SettingsPage>
+          <SettingsSection>
+            <SettingsBlock>
+              <div>
+                <span style={{
+                  fontSize: '1.4rem',
+                  fontWeight: 'bold',
+                  color: theme.canvas.brandText
+                }}>
+                  Redstring
+                </span>
+                {/* Also the way in to the Debug page, and the only way in on a
+                    phone. Styled as plain text — it is meant to be found, not
+                    advertised. */}
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={registerAboutTap}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); registerAboutTap(); } }}
+                  style={{
+                    fontSize: '0.75rem',
+                    color: theme.canvas.textSecondary,
+                    marginLeft: '10px',
+                    cursor: 'default',
+                    userSelect: 'none',
+                    WebkitTapHighlightColor: 'transparent'
+                  }}
+                >
+                  v{import.meta.env.VITE_APP_VERSION}
+                </span>
+                {!debugUnlocked && aboutTaps > 0 && tapsRemaining <= 3 && (
+                  <div className="settings-row-description">
+                    {tapsRemaining} more to show debug settings
+                  </div>
+                )}
+                {debugUnlocked && (
+                  <div className="settings-row-description">
+                    Debug settings are showing at the bottom of the list.
+                  </div>
+                )}
+              </div>
+              <div style={{
+                fontSize: '0.8rem',
                 color: theme.canvas.textSecondary,
-                marginLeft: '10px',
-                cursor: 'default',
-                userSelect: 'none',
-                WebkitTapHighlightColor: 'transparent'
-              }}
-            >
-              v{import.meta.env.VITE_APP_VERSION}
-            </span>
-            {!debugUnlocked && aboutTaps > 0 && tapsRemaining <= 3 && (
-              <div style={{ marginTop: '6px', fontSize: '0.72rem', color: theme.canvas.textSecondary }}>
-                {tapsRemaining} more to show debug settings
+                lineHeight: '1.7',
+                margin: '16px 0'
+              }}>
+                A semantic knowledge graph that bridges human cognition and machine intelligence through visual node-based interfaces, W3C semantic web standards, and AI-powered knowledge discovery.
               </div>
-            )}
-            {debugUnlocked && (
-              <div style={{ marginTop: '6px', fontSize: '0.72rem', color: theme.canvas.textSecondary }}>
-                Debug settings are showing at the bottom of the list.
-              </div>
-            )}
-          </div>
-          <div style={{
-            fontSize: '0.8rem',
-            color: theme.canvas.textSecondary,
-            lineHeight: '1.7',
-            marginBottom: '16px'
-          }}>
-            A semantic knowledge graph that bridges human cognition and machine intelligence through visual node-based interfaces, W3C semantic web standards, and AI-powered knowledge discovery.
-          </div>
-          <ul style={{
-            fontSize: '0.78rem',
-            color: theme.canvas.textSecondary,
-            lineHeight: '1.8',
-            margin: 0,
-            paddingLeft: '18px',
-            listStyleType: 'disc'
-          }}>
-            <li><strong style={{ color: theme.canvas.textPrimary }}>Visual Knowledge Graphs:</strong> hierarchical, expandable nodes with contextual definitions</li>
-            <li><strong style={{ color: theme.canvas.textPrimary }}>Semantic Web:</strong> W3C compliant with RDF, OWL, and JSON-LD; integrates Wikidata, DBpedia, and Wikipedia</li>
-            <li><strong style={{ color: theme.canvas.textPrimary }}>Local-First:</strong> your data lives on your machine; Git and cloud sync are opt-in</li>
-            <li><strong style={{ color: theme.canvas.textPrimary }}>Git Federation:</strong> real-time sync with hot-swappable providers and multi-provider redundancy</li>
-            <li><strong style={{ color: theme.canvas.textPrimary }}>AI-Native:</strong> first-class AI integration via MCP and HTTP tool framework</li>
-          </ul>
+              <ul style={{
+                fontSize: '0.78rem',
+                color: theme.canvas.textSecondary,
+                lineHeight: '1.8',
+                margin: 0,
+                paddingLeft: '18px',
+                listStyleType: 'disc'
+              }}>
+                <li><strong style={{ color: theme.canvas.textPrimary }}>Visual Knowledge Graphs:</strong> hierarchical, expandable nodes with contextual definitions</li>
+                <li><strong style={{ color: theme.canvas.textPrimary }}>Semantic Web:</strong> W3C compliant with RDF, OWL, and JSON-LD; integrates Wikidata, DBpedia, and Wikipedia</li>
+                <li><strong style={{ color: theme.canvas.textPrimary }}>Local-First:</strong> your data lives on your machine; Git and cloud sync are opt-in</li>
+                <li><strong style={{ color: theme.canvas.textPrimary }}>Git Federation:</strong> real-time sync with hot-swappable providers and multi-provider redundancy</li>
+                <li><strong style={{ color: theme.canvas.textPrimary }}>AI-Native:</strong> first-class AI integration via MCP and HTTP tool framework</li>
+              </ul>
+            </SettingsBlock>
+          </SettingsSection>
           {/* The Help item the Redstring menu used to hold. The guide is also
               the header's help button. It closes Settings first — it raises a
               modal, and it would otherwise open behind this one. */}
-          <div style={{
-            marginTop: '20px',
-            paddingTop: '6px',
-            borderTop: `1px solid ${theme.canvas.border}`
-          }}>
-            <div className="settings-row">
-              <div className="settings-row-label">
-                Redstring Guide
-                <div className="settings-row-description">How the interface works, and what the pieces are called.</div>
-              </div>
-              <PanelIconButton
-                label="Open"
-                labelFontSize={11}
-                variant="outline"
-                onClick={() => {
-                  onClose?.();
-                  window.dispatchEvent(new Event('openHelpModal'));
-                }}
-                style={{ padding: '5px 12px', flexShrink: 0 }}
-              />
-            </div>
-            <div className="settings-row">
-              <div className="settings-row-label">
-                Privacy Policy
-                <div className="settings-row-description">What Redstring keeps, and where your data goes.</div>
-              </div>
-              <PanelIconButton
-                label="Open"
-                labelFontSize={11}
-                variant="outline"
-                href={PRIVACY_POLICY_URL}
-                style={{ padding: '5px 12px', flexShrink: 0 }}
-              />
-            </div>
-          </div>
+          <SettingsSection>
+            <SettingsRow
+              title="Redstring Guide"
+              description="How the interface works, and what the pieces are called."
+              control={(
+                <SettingsButton
+                  label="Open"
+                  onClick={() => {
+                    onClose?.();
+                    window.dispatchEvent(new Event('openHelpModal'));
+                  }}
+                />
+              )}
+            />
+            <SettingsRow
+              title="Privacy Policy"
+              description="What Redstring keeps, and where your data goes."
+              control={<SettingsButton label="Open" href={PRIVACY_POLICY_URL} />}
+            />
+          </SettingsSection>
           {/* Redstring on other devices. Not in the phone apps: see
               appDownloads.js. */}
           {downloadLinks.length > 0 && (
-            <>
-              <hr className="settings-section-divider" />
-              <div className="settings-section-subtitle">Downloads</div>
+            <SettingsSection title="Downloads">
               {downloadLinks.map((link) => (
-                <div className="settings-row" key={link.id}>
-                  <div className="settings-row-label">
-                    {link.label}
-                    <div className="settings-row-description">{link.description}</div>
-                  </div>
-                  <PanelIconButton
-                    label="Open"
-                    labelFontSize={11}
-                    variant="outline"
-                    href={link.url}
-                    style={{ padding: '5px 12px', flexShrink: 0 }}
-                  />
-                </div>
+                <SettingsRow
+                  key={link.id}
+                  title={link.label}
+                  description={link.description}
+                  control={<SettingsButton label="Open" href={link.url} />}
+                />
               ))}
-            </>
+            </SettingsSection>
           )}
-        </div>
+        </SettingsPage>
       )
     }
   };

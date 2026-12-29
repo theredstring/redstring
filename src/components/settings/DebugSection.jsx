@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import useGraphStore from '../../store/graphStore.js';
 import { getStorageKey } from '../../utils/storageUtils.js';
 import debugConfig from '../../utils/debugConfig.js';
-import PanelIconButton from '../shared/PanelIconButton.jsx';
+import { SettingsPage, SettingsSection, SettingsRow, Toggle, OptionGroup } from './SettingsLayout.jsx';
 import ActionRow from './ActionRow.jsx';
 import DialogGallery from './DialogGallery.jsx';
 import ModalGallery from './ModalGallery.jsx';
@@ -20,15 +20,6 @@ import WhatsNewRehearsal from './WhatsNewRehearsal.jsx';
  * practice. Hidden behind five taps on About, the way a build-number easter egg
  * works, so it is out of the way without being developer-only.
  */
-
-/** The Settings toggle, restated so this section stands on its own. */
-const Toggle = ({ checked, onChange, disabled = false }) => (
-  <label className="settings-toggle" style={disabled ? { opacity: 0.4, pointerEvents: 'none' } : undefined}>
-    <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-    <span className="settings-toggle-track" />
-    <span className="settings-toggle-thumb" />
-  </label>
-);
 
 const LAYOUT_ALGORITHMS = [
   { label: 'Best', value: 'best' },
@@ -63,124 +54,80 @@ const DebugSection = ({ onCloseSettings, onRelock }) => {
   };
 
   return (
-    <div>
-      <div className="settings-section-subtitle">Overlays</div>
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Debug Overlay
-          <div className="settings-row-description">On-canvas readout of viewport, selection, and sync state</div>
-        </div>
-        <Toggle
-          checked={!!settings.showDebugOverlay}
-          onChange={(v) => debugConfig.setDebugOverlayEnabled(v)}
+    <SettingsPage>
+      <SettingsSection title="Overlays">
+        <SettingsRow
+          title="Debug Overlay"
+          description="On-canvas readout of viewport, selection, and sync state"
+          control={<Toggle checked={!!settings.showDebugOverlay} onChange={(v) => debugConfig.setDebugOverlayEnabled(v)} />}
         />
-      </div>
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Thing Hitboxes
-          <div className="settings-row-description">Draw the region that actually receives clicks around each Thing</div>
-        </div>
-        <Toggle
-          checked={!!settings.showNodeHitboxes}
-          onChange={(v) => debugConfig.setNodeHitboxesEnabled(v)}
+        <SettingsRow
+          title="Thing Hitboxes"
+          description="Draw the region that actually receives clicks around each Thing"
+          control={<Toggle checked={!!settings.showNodeHitboxes} onChange={(v) => debugConfig.setNodeHitboxesEnabled(v)} />}
         />
-      </div>
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Cluster Hulls
-          <div className="settings-row-description">Outline each connected group of Things on the canvas</div>
-        </div>
-        <Toggle
-          checked={!!showClusterHulls}
-          onChange={() => useGraphStore.getState().toggleShowClusterHulls?.()}
+        <SettingsRow
+          title="Cluster Hulls"
+          description="Outline each connected group of Things on the canvas"
+          control={<Toggle checked={!!showClusterHulls} onChange={() => useGraphStore.getState().toggleShowClusterHulls?.()} />}
         />
-      </div>
+      </SettingsSection>
 
-      <hr className="settings-section-divider" />
-
-      <div className="settings-section-subtitle">Layout</div>
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Group Layout Algorithm
-          <div className="settings-row-description">
-            Pattern detects each component's shape and lays it out predictably, falling back to
-            Force for tangled Webs and for Webs with groups. Euler places regions first.
-          </div>
-        </div>
-        <div className="settings-option-group">
-          {LAYOUT_ALGORITHMS.map(opt => (
-            <PanelIconButton
-              key={opt.value}
-              label={opt.label}
-              labelFontSize={11}
-              variant="outline"
-              active={groupLayoutAlgorithm === opt.value}
-              onClick={() => useGraphStore.getState().setGroupLayoutAlgorithm?.(opt.value)}
-              style={{ padding: '5px 12px' }}
+      <SettingsSection title="Layout">
+        <SettingsRow
+          title="Group Layout Algorithm"
+          description="Pattern detects each component's shape and lays it out predictably, falling back to Force for tangled Webs and for Webs with groups. Euler places regions first."
+          control={(
+            <OptionGroup
+              options={LAYOUT_ALGORITHMS}
+              value={groupLayoutAlgorithm}
+              onChange={(v) => useGraphStore.getState().setGroupLayoutAlgorithm?.(v)}
             />
-          ))}
-        </div>
-      </div>
-      <ActionRow
-        title="Generate Test Graph"
-        description="Build a throwaway Web of a chosen size and shape"
-        actionLabel="Open"
-        onClick={() => {
-          // Settings is a full-screen overlay, so it has to get out of the way
-          // before the generator modal it opens is visible.
-          onCloseSettings?.();
-          window.dispatchEvent(new Event('redstring:open-auto-graph-modal'));
-        }}
-      />
-
-      <hr className="settings-section-divider" />
-
-      <div className="settings-section-subtitle">Features</div>
-      <div className="settings-row">
-        <div className="settings-row-label">
-          The Wizard
-          <div className="settings-row-description">The AI panel and its tool-calling loop</div>
-        </div>
-        <Toggle
-          checked={!!settings.enableWizard}
-          onChange={(v) => debugConfig.setWizardEnabled(v)}
+          )}
         />
-      </div>
-
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Tool Call Details
-          <div className="settings-row-description">
-            A chevron on each Wizard tool call that opens its arguments and raw result. Copy Conversation includes them either way.
-          </div>
-        </div>
-        <Toggle
-          checked={!!settings.showToolCallDetails}
-          onChange={(v) => debugConfig.setToolCallDetailsEnabled(v)}
-        />
-      </div>
-
-      <div className="settings-row">
-        <div className="settings-row-label">
-          The Druid
-          <div className="settings-row-description">
-            A panel for letting a small local model live in the open universe and watching it think.
-            It writes into whatever universe is open, so give it one of its own.
-          </div>
-        </div>
-        <Toggle
-          checked={!!settings.showDruid}
-          onChange={(v) => {
-            if (v) { setAskDruid(true); return; }
-            debugConfig.setDruidEnabled(false);
-            // Switched off while it lives: put it to sleep, rather than leave it
-            // writing into the universe from a panel that is no longer there.
-            if (globalThis.__redstringDruid?.session) {
-              import('../canvas/druid/druidStore.js').then(m => m.useDruidStore.getState().stop()).catch(() => {});
-            }
+        <ActionRow
+          title="Generate Test Graph"
+          description="Build a throwaway Web of a chosen size and shape"
+          actionLabel="Open"
+          onClick={() => {
+            // Settings is a full-screen overlay, so it has to get out of the way
+            // before the generator modal it opens is visible.
+            onCloseSettings?.();
+            window.dispatchEvent(new Event('redstring:open-auto-graph-modal'));
           }}
         />
-      </div>
+      </SettingsSection>
+
+      <SettingsSection title="Features">
+        <SettingsRow
+          title="The Wizard"
+          description="The AI panel and its tool-calling loop"
+          control={<Toggle checked={!!settings.enableWizard} onChange={(v) => debugConfig.setWizardEnabled(v)} />}
+        />
+        <SettingsRow
+          title="Tool Call Details"
+          description="A chevron on each Wizard tool call that opens its arguments and raw result. Copy Conversation includes them either way."
+          control={<Toggle checked={!!settings.showToolCallDetails} onChange={(v) => debugConfig.setToolCallDetailsEnabled(v)} />}
+        />
+        <SettingsRow
+          title="The Druid"
+          description="A panel for letting a small local model live in the open universe and watching it think. It writes into whatever universe is open, so give it one of its own."
+          control={(
+            <Toggle
+              checked={!!settings.showDruid}
+              onChange={(v) => {
+                if (v) { setAskDruid(true); return; }
+                debugConfig.setDruidEnabled(false);
+                // Switched off while it lives: put it to sleep, rather than leave it
+                // writing into the universe from a panel that is no longer there.
+                if (globalThis.__redstringDruid?.session) {
+                  import('../canvas/druid/druidStore.js').then(m => m.useDruidStore.getState().stop()).catch(() => {});
+                }
+              }}
+            />
+          )}
+        />
+      </SettingsSection>
       {askDruid && typeof document !== 'undefined' && createPortal(
         // Settings sits at z-index 20201 and dialogs ask for 20001, so the
         // warning takes a stacking context above Settings (as DialogGallery does).
@@ -194,25 +141,26 @@ const DebugSection = ({ onCloseSettings, onRelock }) => {
         document.body
       )}
 
-      <hr className="settings-section-divider" />
-
-      <div className="settings-section-subtitle">Storage</div>
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Disable Local Storage
-          <div className="settings-row-description">
-            Everything not already written to a file or a repo is lost on reload. For testing a
-            first-run device.
-          </div>
-        </div>
-        <Toggle
-          checked={!!settings.disableLocalStorage}
-          onChange={(v) => {
-            if (v) { setAskDisableStorage(true); return; }
-            debugConfig.setLocalStorageDisabled(false);
-          }}
+      <SettingsSection title="Storage">
+        <SettingsRow
+          title="Disable Local Storage"
+          description="Everything not already written to a file or a repo is lost on reload. For testing a first-run device."
+          control={(
+            <Toggle
+              checked={!!settings.disableLocalStorage}
+              onChange={(v) => {
+                if (v) { setAskDisableStorage(true); return; }
+                debugConfig.setLocalStorageDisabled(false);
+              }}
+            />
+          )}
         />
-      </div>
+        <SettingsRow
+          title="Force Git-Only Mode"
+          description="Behave as if no local file access exists, whatever the device reports"
+          control={<Toggle checked={!!settings.forceGitOnly} onChange={(v) => debugConfig.setForceGitOnly(v)} />}
+        />
+      </SettingsSection>
       {askDisableStorage && typeof document !== 'undefined' && createPortal(
         // Above Settings, as the Druid warning is.
         <div style={{ position: 'relative', zIndex: 30000 }}>
@@ -228,96 +176,67 @@ const DebugSection = ({ onCloseSettings, onRelock }) => {
         </div>,
         document.body
       )}
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Force Git-Only Mode
-          <div className="settings-row-description">Behave as if no local file access exists, whatever the device reports</div>
-        </div>
-        <Toggle
-          checked={!!settings.forceGitOnly}
-          onChange={(v) => debugConfig.setForceGitOnly(v)}
+
+      <SettingsSection title="Logging">
+        <SettingsRow
+          title="Debug Logging"
+          description="Verbose console output across the save, sync, and layout paths"
+          control={<Toggle checked={!!settings.debugMode} onChange={(v) => debugConfig.setDebugMode(v)} />}
         />
-      </div>
-
-      <hr className="settings-section-divider" />
-
-      <div className="settings-section-subtitle">Logging</div>
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Debug Logging
-          <div className="settings-row-description">Verbose console output across the save, sync, and layout paths</div>
-        </div>
-        <Toggle
-          checked={!!settings.debugMode}
-          onChange={(v) => debugConfig.setDebugMode(v)}
+        <ActionRow
+          title="Print Debug Info"
+          description="Current flags and the URL parameters that set them, to the console"
+          actionLabel="Print"
+          onClick={() => debugConfig.logToConsole()}
         />
-      </div>
-      <ActionRow
-        title="Print Debug Info"
-        description="Current flags and the URL parameters that set them, to the console"
-        actionLabel="Print"
-        onClick={() => debugConfig.logToConsole()}
-      />
+      </SettingsSection>
 
-      <hr className="settings-section-divider" />
+      <SettingsSection title="Maintenance">
+        <ActionRow
+          title="Reset Onboarding"
+          description="Clear the welcome flag, the workspace folder, and session state, then reload"
+          actionLabel="Reset"
+          onClick={resetOnboarding}
+        />
+        <ActionRow
+          title="Reset Debug Settings"
+          description="Return every switch on this page to its default"
+          actionLabel="Reset"
+          onClick={() => debugConfig.reset()}
+        />
+      </SettingsSection>
 
-      <div className="settings-section-subtitle">Maintenance</div>
-      <ActionRow
-        title="Reset Onboarding"
-        description="Clear the welcome flag, the workspace folder, and session state, then reload"
-        actionLabel="Reset"
-        onClick={resetOnboarding}
-      />
-      <ActionRow
-        title="Reset Debug Settings"
-        description="Return every switch on this page to its default"
-        actionLabel="Reset"
-        onClick={() => debugConfig.reset()}
-      />
+      <SettingsSection title="What's New">
+        <WhatsNewRehearsal />
+      </SettingsSection>
 
-      <hr className="settings-section-divider" />
-
-      <div className="settings-section-subtitle">{"What's New"}</div>
-      <WhatsNewRehearsal />
-
-      <hr className="settings-section-divider" />
-
-      <div className="settings-section-subtitle">Dialogs</div>
-      <div
-        className="settings-row-description"
-        style={{ marginTop: '-4px', marginBottom: '8px', lineHeight: 1.5 }}
+      <SettingsSection
+        title="Dialogs"
+        description="Each of these normally appears only when the thing it warns about has already happened. Opening one here uses stand-in data and changes nothing."
       >
-        Each of these normally appears only when the thing it warns about has already happened.
-        Opening one here uses stand-in data and changes nothing.
-      </div>
-      <DialogGallery />
+        <DialogGallery />
+      </SettingsSection>
 
-      <hr className="settings-section-divider" />
-
-      <div className="settings-section-subtitle">Modals</div>
-      <div
-        className="settings-row-description"
-        style={{ marginTop: '-4px', marginBottom: '8px', lineHeight: 1.5 }}
+      <SettingsSection
+        title="Modals"
+        description="The full-screen ones that stand between someone and their universe. Stand-in data again; nothing is asked of the browser."
       >
-        The full-screen ones that stand between someone and their universe. Stand-in data again;
-        nothing is asked of the browser.
-      </div>
-      <ModalGallery />
+        <ModalGallery />
+      </SettingsSection>
 
-      <hr className="settings-section-divider" />
+      <SettingsSection title="Palettes">
+        <PaletteEditor />
+      </SettingsSection>
 
-      <div className="settings-section-subtitle">Palettes</div>
-      <PaletteEditor />
-
-      <hr className="settings-section-divider" />
-
-      <ActionRow
-        title="Hide This Page"
-        description="Tap About five times to bring it back"
-        actionLabel="Hide"
-        onClick={() => onRelock?.()}
-      />
-    </div>
+      <SettingsSection>
+        <ActionRow
+          title="Hide This Page"
+          description="Tap About five times to bring it back"
+          actionLabel="Hide"
+          onClick={() => onRelock?.()}
+        />
+      </SettingsSection>
+    </SettingsPage>
   );
 };
 

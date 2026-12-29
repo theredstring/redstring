@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ChevronRight } from 'lucide-react';
 import ActionRow from './ActionRow.jsx';
+import { SettingsSection } from './SettingsLayout.jsx';
 import { useTheme } from '../../hooks/useTheme.js';
 import { openExternalUrl } from '../../utils/safeUrl.js';
 import {
@@ -85,15 +86,15 @@ function LeftOut({ theme }) {
     loadFormulaBankReport().then((r) => { if (live) setReport(r); }).catch(() => { if (live) setReport(false); });
     return () => { live = false; };
   }, []);
-  if (report === null) return <div className="settings-row-description" style={{ padding: '4px 0 10px' }}>Loading…</div>;
-  if (!report) return <div className="settings-row-description" style={{ padding: '4px 0 10px' }}>No report for this bank.</div>;
+  if (report === null) return <div className="settings-row-description">Loading…</div>;
+  if (!report) return <div className="settings-row-description">No report for this bank.</div>;
   const byReason = new Map();
   for (const r of report.rejected) {
     if (!byReason.has(r.reason)) byReason.set(r.reason, []);
     byReason.get(r.reason).push(r);
   }
   return (
-    <div style={{ padding: '2px 0 12px' }}>
+    <div>
       <div className="settings-row-description" style={{ marginBottom: 6 }}>
         {`In: ${count(report.accepted)} of ${count(report.total)}. `}
         {report.byDiscipline.map(([d, n]) => `${d} ${count(n)}`).join(', ')}
@@ -127,22 +128,24 @@ export default function FormulaBankRows() {
           : 'Loading…';
 
   return (
-    <>
-      <div className="settings-section-subtitle">Formula Bank</div>
+    <SettingsSection title="Formula Bank">
       <ActionRow
         title="Update from Wikidata and MathModDB"
         description={status}
         actionLabel={update.running ? 'Stop' : 'Update'}
         onClick={update.running ? stopFormulaBankUpdate : updateFormulaBankFromWikidata}
       />
+      {/* What it opens goes under it, inside the row, rather than as a loose
+          block between two lines. */}
       <ActionRow
         title="Left Out"
         description={bank ? 'What didn\'t get in, and why' : null}
         actionLabel={showLeftOut ? 'Hide' : 'Show'}
         disabled={!bank}
         onClick={() => setShowLeftOut(s => !s)}
-      />
-      {showLeftOut && bank && <LeftOut key={`${bank.from}-${bank.fetchedAt}`} theme={theme} />}
+      >
+        {showLeftOut && bank && <LeftOut key={`${bank.from}-${bank.fetchedAt}`} theme={theme} />}
+      </ActionRow>
       {bank?.from === 'device' && (
         <ActionRow
           title="Use the Built-In Bank"
@@ -153,6 +156,6 @@ export default function FormulaBankRows() {
           onClick={async () => { await restoreBuiltInFormulaBank(); setRestoreNote(null); }}
         />
       )}
-    </>
+    </SettingsSection>
   );
 }

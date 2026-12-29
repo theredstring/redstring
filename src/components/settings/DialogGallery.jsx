@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTheme } from '../../hooks/useTheme.js';
-import PanelIconButton from '../shared/PanelIconButton.jsx';
+import { SettingsRow, SettingsButton } from './SettingsLayout.jsx';
 import { DialogButton, DIALOG_Z_INDEX } from '../shared/Dialog.jsx';
 import SlotConflictDialog from '../shared/SlotConflictDialog.jsx';
 import RestoreVersionDialog from '../shared/RestoreVersionDialog.jsx';
@@ -411,28 +411,23 @@ const DialogGallery = () => {
   };
 
   return (
-    <div>
+    <>
       {DIALOGS.map((dialog) => (
-        <div className="settings-row" key={dialog.key}>
-          <div className="settings-row-label">
-            {dialog.name}
-            <div className="settings-row-description">
+        <SettingsRow
+          key={dialog.key}
+          title={dialog.name}
+          description={(
+            <>
               {dialog.note}
               {lastAction[dialog.key] && (
                 <span style={{ color: theme.canvas.textPrimary }}>
                   {' '}Last pressed: <strong>{lastAction[dialog.key]}</strong>
                 </span>
               )}
-            </div>
-          </div>
-          <PanelIconButton
-            label="Show"
-            labelFontSize={11}
-            variant="outline"
-            onClick={() => openPreview(dialog.key)}
-            style={{ padding: '5px 12px', flexShrink: 0 }}
-          />
-        </div>
+            </>
+          )}
+          control={<SettingsButton label="Show" onClick={() => openPreview(dialog.key)} />}
+        />
       ))}
 
       {open && typeof document !== 'undefined' && createPortal(
@@ -464,7 +459,7 @@ const DialogGallery = () => {
         </div>,
         document.body
       )}
-    </div>
+    </>
   );
 };
 
