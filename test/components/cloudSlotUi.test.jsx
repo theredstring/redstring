@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import CloudSlot from '../../src/components/universe-manager/CloudSlot.jsx';
 import useAccountStore from '../../src/services/accounts/accountStore.js';
 import { __setAccountsUrlForTests } from '../../src/services/accounts/accountsConfig.js';
@@ -17,16 +17,27 @@ beforeEach(() => {
 });
 
 describe('the Redstring Cloud storage slot', () => {
-  it('offers to add the universe when signed in', () => {
-    render(<CloudSlot universe={universe(null)} theme={theme} />);
-    expect(screen.getByText('Add to Redstring Cloud')).toBeTruthy();
+  it('is a ready slot of its own when signed in: one press saves here', () => {
+    const { container } = render(<CloudSlot universe={universe(null)} theme={theme} />);
+    expect(screen.getByText('Redstring Cloud')).toBeTruthy();
+    expect(screen.getByText('Save here')).toBeTruthy();
+    expect(container.querySelector('[data-cloud-slot-state="ready"]')).toBeTruthy();
+    expect(screen.queryByText(/Add to Redstring Cloud|Connect/)).toBeNull();
   });
 
-  it('is hidden when signed out and the slot is off, and when accounts are off', () => {
+  it('says to sign in when signed out, and opens Settings › Account', () => {
     useAccountStore.setState({ status: 'signed-out' });
-    const { container } = render(<CloudSlot universe={universe(null)} theme={theme} />);
-    expect(container.textContent).toBe('');
-    cleanup();
+    const seen = [];
+    const listen = (e) => seen.push(e.detail?.section);
+    window.addEventListener('openSettingsModal', listen);
+    render(<CloudSlot universe={universe(null)} theme={theme} />);
+    expect(screen.getByText(/Sign in to keep this universe/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Sign in'));
+    window.removeEventListener('openSettingsModal', listen);
+    expect(seen).toEqual(['account']);
+  });
+
+  it("isn't there at all in a build without accounts", () => {
     __setAccountsUrlForTests(null);
     useAccountStore.setState({ status: 'signed-in' });
     const again = render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map' })} theme={theme} />);
