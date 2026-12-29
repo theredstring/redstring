@@ -1,13 +1,14 @@
 /**
- * The Redstring Cloud slot in a universe's Storage section, beside the
- * repository and local file slots. Shown only to someone signed in to
- * Redstring Cloud, or on a universe that already has the slot on.
+ * The Redstring Cloud slot in a universe's Storage section, a slot of its own
+ * beside the repository and local file slots. Builds with accounts turned on
+ * always show it: signed in, it's ready to save with one press; signed out,
+ * it says to sign in. Builds without accounts never show it.
  *
  * The slot is a backup that follows the universe's saves; see
  * src/services/accounts/cloudSlot.js for what it writes and when.
  */
 import React, { useState } from 'react';
-import { Cloud, Plus, X, Upload, Download } from 'lucide-react';
+import { Cloud, X, Upload, Download, LogIn } from 'lucide-react';
 import PanelIconButton from '../shared/PanelIconButton.jsx';
 import { slotLayout } from './shared/slotLayout.js';
 import useAccountStore from '../../services/accounts/accountStore.js';
@@ -34,7 +35,7 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
   const enabled = typeof live?.enabled === 'boolean' ? live.enabled : !!cloud?.enabled;
   const signedIn = accountStatus === 'signed-in';
 
-  if (!accountsEnabled() || (!signedIn && !enabled)) return null;
+  if (!accountsEnabled()) return null;
 
   const layout = slotLayout({ isSlim, isVerySlim, theme });
   const run = async (fn) => {
@@ -92,34 +93,18 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
     await openCloudUniverse(universeBackend, cloud.slug, `${universe.name || cloud.slug} (cloud copy)`, { asCopy: true });
   });
 
-  if (!enabled) {
-    return (
-      <div style={{ padding: 12, borderRadius: 6, border: `2px dashed ${theme.canvas.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <PanelIconButton
-          icon={Plus}
-          label={isVerySlim ? null : 'Add to Redstring Cloud'}
-          variant="outline"
-          size={isVerySlim ? 14 : 12}
-          strokeWidth={2}
-          hoverStrokeWidth={4}
-          hoverTextColor={theme.accent?.primary}
-          disabled={busy}
-          style={{ fontSize: '0.7rem', color: theme.canvas.textSecondary, borderColor: theme.canvas.border, ...(isVerySlim && { padding: '5px' }) }}
-          onClick={addToCloud}
-          title={isVerySlim ? 'Add to Redstring Cloud' : undefined}
-        />
-      </div>
-    );
-  }
-
   const status = live?.status || 'idle';
-  const description = status === 'idle' && cloud.lastSaved
-    ? `Last saved to the cloud ${new Date(cloud.lastSaved).toLocaleString()}`
-    : describeCloudStatus(live || { status: 'idle' });
+  const description = !enabled
+    ? (signedIn ? 'Not saving here yet. One press keeps a copy in your cloud as you work.' : 'Sign in to keep this universe in your Redstring Cloud.')
+    : status === 'idle' && cloud.lastSaved
+      ? `Saving here. Last saved ${new Date(cloud.lastSaved).toLocaleString()}.`
+      : describeCloudStatus(live || { status: 'idle' });
+  const openAccount = () => window.dispatchEvent(new CustomEvent('openSettingsModal', { detail: { section: 'account' } }));
 
   return (
     <div
       data-cloud-slot={universe.slug}
+      data-cloud-slot-state={enabled ? 'on' : signedIn ? 'ready' : 'signed-out'}
       style={{ padding: 8, backgroundColor: theme.canvas.bg, borderRadius: 6, border: `2px solid ${theme.canvas.border}`, display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '100%', overflow: 'hidden' }}
     >
       <div style={layout.headerStyle}>
@@ -127,7 +112,20 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
           <Cloud size={14} style={{ flexShrink: 0 }} />
           <span style={layout.labelTextStyle}>Redstring Cloud</span>
         </div>
-        <div style={layout.buttonRowStyle}>
+        {!enabled && (
+          <div style={layout.buttonRowStyle}>
+            <PanelIconButton
+              icon={signedIn ? Upload : LogIn}
+              label={signedIn ? 'Save here' : 'Sign in'}
+              variant="outline"
+              size={12}
+              disabled={busy}
+              style={{ fontSize: '0.7rem' }}
+              onClick={signedIn ? addToCloud : openAccount}
+            />
+          </div>
+        )}
+        {enabled && <div style={layout.buttonRowStyle}>
           <PanelIconButton
             icon={Upload}
             size={layout.buttonSize}
@@ -144,7 +142,7 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
             disabled={busy}
             onClick={remove}
           />
-        </div>
+        </div>}
       </div>
       <div style={{ fontSize: '0.68rem', color: status === 'conflict' || status === 'error' ? theme.canvas.brand : theme.canvas.textSecondary }}>
         {description}

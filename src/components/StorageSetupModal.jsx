@@ -855,6 +855,20 @@ const StorageSetupModal = ({
 
         {hubActions(
           <>
+            {/* Signed in: Redstring Cloud comes first, as the ready choice. */}
+            {signedInToCloud && (slotStatus.cloud.done
+              ? doneChip('In the cloud')
+              : (
+                <PanelIconButton
+                  icon={Cloud}
+                  size={14}
+                  label={cloudBusy ? 'Setting up…' : 'Redstring Cloud'}
+                  variant="solid"
+                  onClick={handleAddCloud}
+                  disabled={cloudBusy}
+                  style={hubButtonStyle}
+                />
+              ))}
             {showLocalSlot && (slotStatus.local.done
               ? doneChip('Saved')
               : (
@@ -875,21 +889,8 @@ const StorageSetupModal = ({
                   icon={Github}
                   size={14}
                   label="Repository"
-                  variant={gitFirst ? 'solid' : 'outline'}
+                  variant={gitFirst && !signedInToCloud ? 'solid' : 'outline'}
                   onClick={handleAddRepository}
-                  style={hubButtonStyle}
-                />
-              ))}
-            {signedInToCloud && (slotStatus.cloud.done
-              ? doneChip('In the cloud')
-              : (
-                <PanelIconButton
-                  icon={Cloud}
-                  size={14}
-                  label={cloudBusy ? 'Setting up…' : 'Cloud'}
-                  variant="outline"
-                  onClick={handleAddCloud}
-                  disabled={cloudBusy}
                   style={hubButtonStyle}
                 />
               ))}
