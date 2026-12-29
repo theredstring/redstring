@@ -53,11 +53,14 @@ export function createExportCache() {
   let stats = { reused: 0, built: 0, verified: 0 };
   let mismatches = [];
 
-  const make = (inputs, build, time) => ({
-    inputs,
-    raw: new RawJson(encoder.encode(JSON.stringify(build(time)))),
-    builtAt: time,
-  });
+  const make = (inputs, build, time, annotate) => {
+    const value = build(time);
+    const raw = new RawJson(encoder.encode(JSON.stringify(value)));
+    // What the exporter wants to know about the piece's value (the format
+    // features it uses), kept with its bytes so a reused piece isn't re-read.
+    if (annotate) raw.note = annotate(value);
+    return { inputs, raw, builtAt: time };
+  };
 
   return {
     /** Check every reusable piece on the next export (see above). */
@@ -77,15 +80,17 @@ export function createExportCache() {
      * @param {Array} inputs - everything the piece reads, compared with Object.is
      * @param {Function} build - (time) => the piece's value
      * @param {number} now - the export's time, for a piece built now
+     * @param {Function} [annotate] - (value) => a note kept as the RawJson's
+     *   `note`, computed when the piece is built
      * @returns {RawJson}
      */
-    piece(kind, id, inputs, build, now) {
+    piece(kind, id, inputs, build, now, annotate) {
       const key = `${kind}\u0000${id}`;
       const cached = current.get(key);
       let entry;
       if (cached && sameInputs(cached.inputs, inputs)) {
         if (verifying) {
-          const rebuilt = make(inputs, build, cached.builtAt);
+          const rebuilt = make(inputs, build, cached.builtAt, annotate);
           stats.verified++;
           if (!sameBytes(rebuilt.raw.bytes, cached.raw.bytes)) {
             mismatches.push({ kind, id: String(id) });
@@ -96,7 +101,7 @@ export function createExportCache() {
           stats.reused++;
         }
       } else {
-        entry = make(inputs, build, now);
+        entry = make(inputs, build, now, annotate);
         stats.built++;
       }
       next.set(key, entry);

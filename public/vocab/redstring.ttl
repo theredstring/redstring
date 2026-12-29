@@ -702,6 +702,24 @@ rs:rdfSchemaVersion
   rdfs:label "RDF Schema version"@en ;
   rdfs:comment "RDFS version tag present in this document's metadata."@en .
 
+rs:features
+  a owl:DatatypeProperty ;
+  rdfs:label "features"@en ;
+  rdfs:range xsd:string ;
+  rdfs:comment "The format change records (by id) this document uses. Additive format changes are listed here instead of bumping the format version."@en .
+
+rs:formatRevision
+  a owl:DatatypeProperty ;
+  rdfs:label "format revision"@en ;
+  rdfs:range xsd:integer ;
+  rdfs:comment "The newest format change record the writing application knew."@en .
+
+rs:minReaderVersion
+  a owl:DatatypeProperty ;
+  rdfs:label "minimum reader version"@en ;
+  rdfs:range xsd:string ;
+  rdfs:comment "The oldest format version whose readers can open this document; a reader below it refuses the document instead of guessing."@en .
+
 rs:semanticWebCompliant
   a owl:DatatypeProperty ;
   rdfs:label "semantic web compliant"@en ;

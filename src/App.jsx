@@ -6,6 +6,8 @@ import GlobalContextMenu from './components/GlobalContextMenu.jsx';
 import UniverseManagerBootstrap from './components/UniverseManagerBootstrap.jsx';
 import UpdateToast from './components/UpdateToast.jsx';
 import AppDialogHost from './components/shared/AppDialogHost.jsx';
+import { showNotice } from './components/shared/appDialogs.js';
+import { onFormatNotice } from './formats/formatNotices.js';
 import useGraphStore from './store/graphStore.js';
 import { isElectron } from './utils/fileAccessAdapter.js';
 import { isCapacitor, registerCapacitorLifecycle, logPlatformDiagnostics } from './utils/capacitorAdapter.js';
@@ -28,6 +30,17 @@ function App() {
   // Load the haptics plugin chunk at idle so the first node lift isn't the
   // thing that pays for it.
   useEffect(() => { warmHaptics(); }, []);
+
+  // A universe written by a newer Redstring opened here: what this build
+  // doesn't know is kept and saved as it is, and the person hears why some of
+  // it doesn't show (formats/formatNotices.js). Once per set of features.
+  useEffect(() => onFormatNotice(({ unknownFeatures }) => {
+    showNotice({
+      title: 'Made With a Newer Redstring',
+      message: "This universe uses things this version can't show yet. They're kept as they are when you save. Update Redstring to see them.",
+      details: `Features: ${unknownFeatures.join(', ')}`
+    });
+  }), []);
 
   useEffect(() => {
     const theme = darkMode ? DARK_THEME : LIGHT_THEME;

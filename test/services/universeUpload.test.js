@@ -62,7 +62,9 @@ describe('readUniverseUpload', () => {
   });
 
   it('refuses a newer major format', async () => {
-    const future = { ...exportToRedstring(baseState()), format: 'redstring-v99.0.0' };
+    // A newer major whose file says this build can't read it (metadata.minReaderVersion).
+    const written = exportToRedstring(baseState());
+    const future = { ...written, format: 'redstring-v99.0.0', metadata: { ...written.metadata, minReaderVersion: '99.0.0' } };
     await expect(readUniverseUpload(fileOf(future))).rejects.toThrow('newer version of Redstring');
   });
 

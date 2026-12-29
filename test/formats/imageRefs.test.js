@@ -178,6 +178,8 @@ describe('imageRef round-trip through the .redstring format', () => {
     // ref is lost on the first round trip through an out-of-date client, the
     // blob is orphaned, and the node loses its image for good.
     const doc = exportToRedstring(buildState({}));
+    // An older build rewrites metadata and doesn't write formatRevision.
+    delete doc.metadata.formatRevision;
     doc.prototypeSpace.prototypes.p1._preserved = {
       '4.1.0': { 'redstring:imageRef': REF, 'redstring:imageRefExt': 'png' }
     };

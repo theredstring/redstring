@@ -1,5 +1,11 @@
 # Redstring Format Versioning System
 
+> **Current practice (Dec 2026):** every format change is a record in
+> `src/formats/formatChanges.js`, and files list the records they use in
+> `metadata.features`. How to add one, and what a reader does with a file from
+> a newer build: [FORMAT_CHANGES.md](FORMAT_CHANGES.md). The history below is
+> from before the format change ledger.
+
 ## Overview
 
 As of January 2025, Redstring has implemented a comprehensive versioning and migration system for the `.redstring` file format to protect user data during updates and ensure backward compatibility.
