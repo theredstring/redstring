@@ -76,9 +76,35 @@ export const graphCollectionOf = (x) => {
  */
 export const isRecognizedShape = (x) => prototypeCollectionOf(x) != null || graphCollectionOf(x) != null;
 
-/** Prototypes the user made — the seeded base Thing/Connection are excluded. */
-export const countUserPrototypes = (x) =>
-  keysOf(prototypeCollectionOf(x)).filter((id) => !BASE_PROTOTYPE_IDS.has(id)).length;
+/**
+ * The Thing that stands for the universe (universeIdentity.js), while it is
+ * only what the store made on its own: a universe gets one as soon as it has a
+ * web, so a wiped universe that still has a web has one, and it is never what
+ * tells a guard there is something to keep. Once it holds more than its home
+ * web (a Thing was merged into it, or it was given a web of its own) it is the
+ * person's, and it counts. Named by `universeThingId` in store state and by
+ * the root `universe` block's `redstring:thing` in a file.
+ */
+const seededUniverseThingIdOf = (x, prototypes) => {
+  const d = unwrap(x);
+  if (!d || typeof d !== 'object' || !prototypes) return null;
+  const id = d.universeThingId ?? d.universe?.['redstring:thing'];
+  if (typeof id !== 'string' || !id) return null;
+  const thing = prototypes instanceof Map
+    ? prototypes.get(id)
+    : (Array.isArray(prototypes) ? prototypes.find((p) => p?.id === id) : prototypes[id]);
+  if (!thing || typeof thing !== 'object') return id;
+  const webs = thing.definitionGraphIds ?? thing['redstring:definitionGraphIds'];
+  return Array.isArray(webs) && webs.length > 1 ? null : id;
+};
+
+/** Prototypes the user made: the seeded base Thing/Connection and a seeded universe Thing are excluded. */
+export const countUserPrototypes = (x) => {
+  const prototypes = prototypeCollectionOf(x);
+  const universeThing = seededUniverseThingIdOf(x, prototypes);
+  return keysOf(prototypes)
+    .filter((id) => !BASE_PROTOTYPE_IDS.has(id) && id !== universeThing).length;
+};
 
 export const countGraphs = (x) => keysOf(graphCollectionOf(x)).length;
 

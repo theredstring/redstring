@@ -140,3 +140,20 @@ describe('a new universe', () => {
     expect([...useGraphStore.getState().nodePrototypes.values()].filter((p) => p.definitionGraphIds?.includes(homeGraphId))).toHaveLength(1);
   });
 });
+
+describe('the empty-write guards', () => {
+  it('a universe with an empty web and nothing else still reads as empty once it has its universe Thing', async () => {
+    const { countUserPrototypes, isEffectivelyEmpty } = await import('../../src/formats/userDataCounts.js');
+    const wiped = {
+      ...emptyState(),
+      graphs: new Map([['g1', { id: 'g1', name: 'New web', instances: new Map(), edgeIds: [], definingNodeIds: [] }]]),
+      openGraphIds: ['g1'], activeGraphId: 'g1'
+    };
+    expect(useGraphStore.getState().loadUniverseFromFile(wiped)).toBe(true);
+    const s = useGraphStore.getState();
+    expect(s.universeThingId).toBeTruthy();
+    expect(countUserPrototypes(s)).toBe(0);
+    expect(isEffectivelyEmpty(s)).toBe(true);
+    expect(isEffectivelyEmpty(JSON.parse(JSON.stringify(exportToRedstring(s))))).toBe(true);
+  });
+});

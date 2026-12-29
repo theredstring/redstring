@@ -133,3 +133,34 @@ describe('countConnections', () => {
     expect(countConnections({ unrelated: true })).toBe(0);
   });
 });
+
+describe('the universe Thing is not user data', () => {
+  it('is not counted in store state', () => {
+    const state = { nodePrototypes: new Map([...baseOnlyMap(), ['u-thing', { id: 'u-thing', name: 'Universe' }]]), universeThingId: 'u-thing' };
+    expect(countUserPrototypes(state)).toBe(0);
+    expect(isEffectivelyEmpty(state)).toBe(true);
+    state.nodePrototypes.set('rose', { id: 'rose', name: 'Rose' });
+    expect(countUserPrototypes(state)).toBe(1);
+  });
+
+  it('is not counted in a file', () => {
+    const doc = {
+      universe: { '@id': 'urn:uuid:5a3e6f9c-1d2b-4c8e-9f70-1b2c3d4e5f60', 'redstring:thing': 'u-thing' },
+      prototypeSpace: { prototypes: { 'u-thing': { '@id': 'u-thing' } } },
+      spatialGraphs: { graphs: { home: {} } }
+    };
+    expect(countUserPrototypes(doc)).toBe(0);
+    expect(isEffectivelyEmpty(doc)).toBe(true);
+  });
+});
+
+describe('a universe Thing the person has made their own', () => {
+  it('counts once it holds more than its home web', () => {
+    const state = {
+      nodePrototypes: new Map([['u-thing', { id: 'u-thing', name: 'Universe', definitionGraphIds: ['home', 'forest-web'] }]]),
+      universeThingId: 'u-thing'
+    };
+    expect(countUserPrototypes(state)).toBe(1);
+    expect(isEffectivelyEmpty(state)).toBe(false);
+  });
+});
