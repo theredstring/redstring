@@ -14,8 +14,10 @@ import { slotLayout } from './shared/slotLayout.js';
 import useAccountStore from '../../services/accounts/accountStore.js';
 import { accountsEnabled } from '../../services/accounts/accountsConfig.js';
 import {
-  useCloudSlotStore, attachCloud, detachCloud, pushCloudNow, openCloudUniverse, describeCloudStatus
+  useCloudSlotStore, attachCloud, detachCloud, pushCloudNow, openCloudUniverse, describeCloudStatus,
+  isCloudPrimary, noteCloudPrimary
 } from '../../services/accounts/cloudSlot.js';
+import SourceOfTruthPill from './shared/SourceOfTruthPill.jsx';
 import universeBackend from '../../services/universeBackend.js';
 import useGraphStore from '../../store/graphStore.js';
 import { askConfirm, showNotice } from '../shared/appDialogs.js';
@@ -34,6 +36,8 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
   const cloud = universe.raw?.cloud || universe.cloud || null;
   const enabled = typeof live?.enabled === 'boolean' ? live.enabled : !!cloud?.enabled;
   const signedIn = accountStatus === 'signed-in';
+  const primary = typeof live?.primary === 'boolean' ? live.primary : isCloudPrimary(universe) || isCloudPrimary(universe.raw);
+  const repoLinked = !!(universe.raw?.gitRepo?.linkedRepo);
 
   if (!accountsEnabled()) return null;
 
@@ -72,10 +76,26 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
   const remove = () => run(async () => {
     const ok = await askConfirm({
       title: 'Stop saving to Redstring Cloud?',
-      message: 'The copy already in your cloud stays there. You can delete it in Settings › Account.',
+      message: primary
+        ? 'This device\'s copy becomes the primary. The copy already in your cloud stays there; you can delete it in Settings › Account.'
+        : 'The copy already in your cloud stays there. You can delete it in Settings › Account.',
       confirmLabel: 'Stop saving'
     });
-    if (ok === true) await detachCloud(universeBackend, universe.slug);
+    if (ok === true) {
+      await detachCloud(universeBackend, universe.slug);
+      noteCloudPrimary(universe.slug, false);
+    }
+  });
+
+  const makePrimary = () => run(async () => {
+    const ok = await askConfirm({
+      title: 'Make Redstring Cloud the source of truth?',
+      message: 'This universe is uploaded now, and from then on the cloud copy is the one it opens from. A linked local file keeps a copy.',
+      confirmLabel: 'Make it primary'
+    });
+    if (ok !== true) return;
+    await universeBackend.setSourceOfTruth(universe.slug, 'cloud');
+    noteCloudPrimary(universe.slug, true);
   });
 
   const keepThis = () => run(async () => {
@@ -104,8 +124,8 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
   return (
     <div
       data-cloud-slot={universe.slug}
-      data-cloud-slot-state={enabled ? 'on' : signedIn ? 'ready' : 'signed-out'}
-      style={{ padding: 8, backgroundColor: theme.canvas.bg, borderRadius: 6, border: `2px solid ${theme.canvas.border}`, display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '100%', overflow: 'hidden' }}
+      data-cloud-slot-state={enabled ? (primary ? 'primary' : 'on') : signedIn ? 'ready' : 'signed-out'}
+      style={{ padding: 8, backgroundColor: theme.canvas.bg, borderRadius: 6, border: `2px solid ${enabled && primary ? theme.canvas.brand : theme.canvas.border}`, display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '100%', overflow: 'hidden' }}
     >
       <div style={layout.headerStyle}>
         <div style={layout.labelStyle}>
@@ -147,6 +167,20 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
       <div style={{ fontSize: '0.68rem', color: status === 'conflict' || status === 'error' ? theme.canvas.brand : theme.canvas.textSecondary }}>
         {description}
       </div>
+      {enabled && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <SourceOfTruthPill
+            isSourceOfTruth={primary}
+            canToggle={!primary && signedIn && !repoLinked && status !== 'conflict' && !busy}
+            onSelect={makePrimary}
+          />
+          {!primary && repoLinked && (
+            <span style={{ fontSize: '0.66rem', color: theme.canvas.textSecondary }}>
+              Can't be primary while a repository is linked yet.
+            </span>
+          )}
+        </div>
+      )}
       {status === 'conflict' && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <PanelIconButton icon={Upload} label="Keep this one" size={12} variant="outline" style={{ fontSize: '0.7rem' }} disabled={busy} onClick={keepThis} />

@@ -1382,7 +1382,7 @@ const UniversesList = ({
                                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                                       {(() => {
                                         const isSourceOfTruth = resolvedSource === 'local';
-                                        const hasOtherStorage = !!(universe.raw?.gitRepo?.linkedRepo);
+                                        const hasOtherStorage = !!(universe.raw?.gitRepo?.linkedRepo) || !!(universe.raw?.cloud?.enabled);
                                         const canToggle = hasOtherStorage;
 
                                         return onSetPrimarySource && (

@@ -23,7 +23,7 @@ import { slotsHaveEqualKnowledge } from './semanticHash.js';
 import { serializeRedstring, parseRedstringBytes, bytesToTextIfSmall, isBlankBytes } from '../formats/universeBytes.js';
 import { countUserPrototypes, isRecognizedShape, isEffectivelyEmpty } from '../formats/userDataCounts.js';
 import { checkDestinationBeforeEmptyWrite, isConfirmedNotFound } from './emptyWriteGuard.js';
-import { queueCloudPush, loadFromCloud } from './accounts/cloudSlot.js';
+import { queueCloudPush, loadFromCloud, readCloudCopy, decideCloudLoad, markCloudConflict, markCloudOffline, pushCloudNow } from './accounts/cloudSlot.js';
 import { decideSlotConflict } from './slotConflictDecision.js';
 import repoDiscoveryCache from './repoDiscoveryCache.js';
 import { freeRepoTarget } from './universeUpload.js';
@@ -157,7 +157,11 @@ const STORAGE_KEYS = {
 const SOURCE_OF_TRUTH = {
   LOCAL: 'local',
   GIT: 'git',
-  BROWSER: 'browser'
+  BROWSER: 'browser',
+  // Redstring Cloud (src/services/accounts/cloudSlot.js). This device's copy is
+  // the local file if one is linked, otherwise browser storage; the cloud copy
+  // is the truth, and every upload carries a version check.
+  CLOUD: 'cloud'
 };
 
 /** How long a state Git refused for size waits before it's kept in browser storage. */
@@ -2579,7 +2583,9 @@ class UniverseBackend {
           // to skip it (the legacy single-slot store below is never read by
           // any universe load), so a restart dropped those edits. A universe
           // kept only in this browser is the same case, with no Git to reach.
-          const browserIsItsCopy = universe?.gitRepo?.enabled || universe?.sourceOfTruth === SOURCE_OF_TRUTH.BROWSER;
+          const browserIsItsCopy = universe?.gitRepo?.enabled
+            || universe?.sourceOfTruth === SOURCE_OF_TRUTH.BROWSER
+            || universe?.sourceOfTruth === SOURCE_OF_TRUTH.CLOUD;
           if (browserIsItsCopy && universe?.browserStorage?.enabled && universe?.browserStorage?.key) {
             const blocked = this._localSaveBlocked(slug, universe, state);
             if (blocked) return blocked;
@@ -3634,6 +3640,8 @@ class UniverseBackend {
       // autosave so the universe list reflects fresh counts and timestamps.
       // Runs silently to avoid notification spam on the autosave cadence.
       await this._persistPostSaveTelemetry(universe.slug, storeState);
+      // The Redstring Cloud slot follows this save too (coalesced, version-checked).
+      queueCloudPush(this, universe.slug, storeState);
 
       if (errors.length > 0) {
         if (!suppressNotification) {
@@ -4280,7 +4288,8 @@ class UniverseBackend {
     const universe = this.getUniverse(slug);
     if (universe) {
       const hasActiveGitLink = !!(universe.gitRepo?.enabled && universe.gitRepo?.linkedRepo);
-      const shouldPromoteLocal = !hasActiveGitLink && universe.sourceOfTruth !== SOURCE_OF_TRUTH.LOCAL;
+      // A file linked to a cloud-primary universe is a copy of it, never its primary.
+      const shouldPromoteLocal = !hasActiveGitLink && universe.sourceOfTruth !== SOURCE_OF_TRUTH.LOCAL && universe.sourceOfTruth !== SOURCE_OF_TRUTH.CLOUD;
       await this.updateUniverse(slug, {
         localFile: {
           ...universe.localFile,
@@ -4541,7 +4550,67 @@ class UniverseBackend {
    *
    * @private
    */
+  /**
+   * Load a universe whose primary is Redstring Cloud. Reads this device's copy
+   * (the local file, else browser storage) and the cloud copy together, then
+   * opens one as decideCloudLoad says. Never returns an empty state: with
+   * neither copy readable it throws, like every other load.
+   */
+  async _loadCloudPrimary(universe, options = {}) {
+    const { allowPermissionPrompt = true } = options;
+    const slug = universe.slug;
+    const readDevice = async () => {
+      if (universe.localFile?.enabled) {
+        try {
+          const fromFile = await this.loadFromLocalFile(universe, { allowPermissionPrompt });
+          if (fromFile) return { state: fromFile, source: SOURCE_OF_TRUTH.LOCAL };
+        } catch (error) {
+          umWarn(`[UniverseBackend] Cloud-primary ${slug}: local file copy unreadable, trying browser storage:`, error?.message || error);
+        }
+      }
+      const fromBrowser = universe.browserStorage?.enabled ? await this.loadFromBrowserStorage(universe) : null;
+      return fromBrowser ? { state: fromBrowser, source: SOURCE_OF_TRUTH.BROWSER } : null;
+    };
+    const [device, cloud] = await Promise.all([readDevice(), readCloudCopy(universe)]);
+    const meta = universe.cloud || universe.raw?.cloud || {};
+    const decision = decideCloudLoad({ device: device?.state || null, cloud, meta });
+    umLog(`[UniverseBackend] Cloud-primary load for ${slug}:`, { cloud: cloud.state, device: device?.source || null, ...decision });
+
+    if (decision.use === 'none') {
+      const error = new Error(decision.offline
+        ? `Couldn't reach Redstring Cloud, and this device has no copy of ${universe.name || slug} yet.`
+        : `${universe.name || slug} has no copy in Redstring Cloud or on this device.`);
+      error.code = 'CLOUD_PRIMARY_UNAVAILABLE';
+      throw error;
+    }
+
+    if (decision.use === 'cloud') {
+      await this.updateUniverse(slug, { cloud: { ...meta, etag: cloud.etag, dirty: false } }, { silent: true });
+      // Writes this device's copies (local file, browser storage) from the cloud's.
+      return this.syncAndReturn(universe, cloud.storeState, { source: SOURCE_OF_TRUTH.CLOUD, allowPermissionPrompt });
+    }
+
+    if (decision.offline) {
+      markCloudOffline(slug, decision.offline);
+      this.notifyStatus('warning', decision.offline === 'signed_out'
+        ? 'Signed out of Redstring Cloud. Opened this device\'s copy; changes upload when you sign in.'
+        : 'Couldn\'t reach Redstring Cloud. Opened this device\'s copy; changes upload when you\'re back online.');
+    } else if (decision.clash) {
+      markCloudConflict(slug);
+      this.notifyStatus('warning', 'The cloud copy changed on another device while this one had changes of its own. Choose which to keep in the universe\'s Storage.');
+    } else if (decision.push) {
+      // Edits from before this load that never reached the cloud.
+      pushCloudNow(this, slug, device.state).catch(() => {});
+    }
+    return device.state;
+  }
+
   async _loadUniverseDataInner(universe, options = {}, timing = createLoadTiming(universe?.slug || 'unknown')) {
+    // Redstring Cloud as primary: this device's copy against the cloud's, two
+    // ways only (cloudSlot.decideCloudLoad). Local file and Git are copies.
+    if (universe?.sourceOfTruth === SOURCE_OF_TRUTH.CLOUD) {
+      return this._loadCloudPrimary(universe, options);
+    }
     // While Git is held (isGitSyncHeld), the repository's copy is older than
     // this device's: read this device's copy first, the local file or else
     // browser storage. Everything else about the load is unchanged.
@@ -5121,7 +5190,7 @@ class UniverseBackend {
     const localEnabled = !!universe.localFile?.enabled;
     const gitEnabled = !!universe.gitRepo?.enabled;
     const source = universe.sourceOfTruth;
-    const hasValidSource = source === SOURCE_OF_TRUTH.LOCAL || source === SOURCE_OF_TRUTH.GIT;
+    const hasValidSource = source === SOURCE_OF_TRUTH.LOCAL || source === SOURCE_OF_TRUTH.GIT || source === SOURCE_OF_TRUTH.CLOUD;
     return localEnabled && gitEnabled && !hasValidSource;
   }
 
@@ -8522,7 +8591,7 @@ class UniverseBackend {
 
     // Update universe with local file configuration (preserving existing localFile properties)
     const hasActiveGitLink = !!(universe.gitRepo?.enabled && universe.gitRepo?.linkedRepo);
-    const shouldPromoteLocal = !hasActiveGitLink && universe.sourceOfTruth !== SOURCE_OF_TRUTH.LOCAL;
+    const shouldPromoteLocal = !hasActiveGitLink && universe.sourceOfTruth !== SOURCE_OF_TRUTH.LOCAL && universe.sourceOfTruth !== SOURCE_OF_TRUTH.CLOUD;
     const displayPath = options.displayPath || universe.localFile?.displayPath || filePath;
 
     await this.updateUniverse(universeSlug, {
@@ -9020,6 +9089,44 @@ class UniverseBackend {
     }
   }
 
+  /**
+   * Make Redstring Cloud the universe's primary. The open universe is uploaded
+   * first, with the version check, and the switch happens only once the cloud
+   * holds it. Not while a repository is linked: Git as a one-way copy of the
+   * cloud isn't built yet, and two primaries that both sync both ways is the
+   * three-way case this design avoids.
+   */
+  async _makeCloudPrimary(universe) {
+    const slug = universe.slug;
+    const cloud = universe.cloud || universe.raw?.cloud;
+    if (!cloud?.enabled) {
+      const error = new Error('Turn on the Redstring Cloud slot first.');
+      error.code = 'CLOUD_SLOT_OFF';
+      throw error;
+    }
+    if (universe.gitRepo?.linkedRepo || universe.raw?.gitRepo?.linkedRepo) {
+      const error = new Error('Redstring Cloud can\'t be primary while a repository is linked yet. Remove the repository, or keep Git primary for now.');
+      error.code = 'CLOUD_PRIMARY_WITH_REPO';
+      throw error;
+    }
+    if (slug !== this.activeUniverseSlug || !this.storeOperations?.getState) {
+      const error = new Error('Open the universe first.');
+      error.code = 'NOT_ACTIVE';
+      throw error;
+    }
+    const result = await pushCloudNow(this, slug, this.storeOperations.getState());
+    if (!result?.ok) {
+      const error = new Error(result?.error === 'changed_elsewhere'
+        ? 'The cloud copy changed on another device. Choose which to keep first.'
+        : `Couldn't save to Redstring Cloud (${result?.error || result?.skipped || 'unknown'}). Primary not changed.`);
+      error.code = result?.error || result?.skipped || 'CLOUD_UPLOAD_FAILED';
+      throw error;
+    }
+    await this.updateUniverse(slug, { sourceOfTruth: SOURCE_OF_TRUTH.CLOUD });
+    this.notifyStatus('success', `Redstring Cloud is now the primary for ${universe.name || slug}`);
+    return this.getUniverse(slug);
+  }
+
   async setSourceOfTruth(universeSlug, sourceType) {
     await this.initialize();
 
@@ -9040,9 +9147,13 @@ class UniverseBackend {
       rawLinkedRepo: universe.raw?.gitRepo?.linkedRepo
     });
 
+    if (sourceType === SOURCE_OF_TRUTH.CLOUD) {
+      return this._makeCloudPrimary(universe);
+    }
+
     // Validate source type
     if (sourceType !== 'git' && sourceType !== 'local') {
-      throw new Error('Source type must be "git" or "local"');
+      throw new Error('Source type must be "git", "local" or "cloud"');
     }
 
     // Check if the requested source is available - check both universe and universe.raw
