@@ -66,6 +66,8 @@ const throughOlderBuild = (doc) => {
   const across = edgeIn(doc, 'main', 'e-across');
   across._preserved = { '4.1.0': { sourceVia: across.sourceVia } };
   delete across.sourceVia;
+  // It rewrites metadata, and doesn't write formatRevision.
+  delete doc.metadata.formatRevision;
   return doc;
 };
 

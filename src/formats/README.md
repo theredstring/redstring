@@ -170,6 +170,8 @@ v2.0.0-semantic → v3.0.0  (schema restructure)
 v3.0.0 → v4.0.0           (D10 shape: prototypeSpace/spatialGraphs, edge scoping)
 ```
 
+Major versions move only with a breaking change. Everything else is a record in the **format change ledger**, `src/formats/formatChanges.js`: one per change, each with a frozen sample file in `test/fixtures/format-changes/`. Every file lists the records it uses in `metadata.features`, with `metadata.formatRevision` and `metadata.minReaderVersion` (who can open it). See [FORMAT_CHANGES.md](../../documentation/data-format/FORMAT_CHANGES.md).
+
 Backup happens at **load time**, before migration, preserving original bytes:
 - Electron / writable file handle: sibling `{basename}.v{version}.bak.redstring`
 - Browser: IndexedDB `RedstringBackups`, max 3 per slug (oldest evicted)

@@ -111,6 +111,8 @@ describe('node-group serialization round trip', () => {
     const proto = Object.values(exported.prototypeSpace?.prototypes || {}).find(p => p['@id']?.includes('p-a') || p.id === 'p-a')
       || Object.values(exported.prototypeSpace?.prototypes || {})[1];
     proto._preserved = { '4.0.0': { 'redstring:labels': { formula: 'P' } } };
+    // An older build rewrites metadata and doesn't write formatRevision.
+    delete exported.metadata.formatRevision;
     const { storeState } = importFromRedstring(exported);
     const read = [...storeState.nodePrototypes.values()].find(p => p.labels);
     expect(read?.labels).toEqual({ formula: 'P' });

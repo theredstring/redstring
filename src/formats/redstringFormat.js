@@ -12,25 +12,36 @@ import { serializeRedstring } from './universeBytes.js';
 import { v4 as uuidv4 } from 'uuid';
 import uriGenerator from '../services/uriGenerator.js';
 import { runMigrations } from './migrations.js';
+import {
+  FORMAT_CHANGES,
+  LATEST_FORMAT_REVISION,
+  KNOWN_FEATURE_IDS,
+  featuresOfEntity,
+  featuresOfRoot,
+  combineFeatures,
+  minReaderFor,
+  compareFormatVersions
+} from './formatChanges.js';
+import { reportFormatNotice } from './formatNotices.js';
 import { safeJsonParse, stripDangerousKeys } from '../utils/safeJson.js';
 import { hasRedstringMarkers, notARedstringDocument } from './documentShape.js';
 import { partitionLinksByState } from './linkState.js';
 import { sanitizeImportedState, stripSecretFields } from './sanitizeImported.js';
 import { vlog } from '../utils/verboseLog.js';
 
-// Current format version.
+// Current format version: the version of the newest record in the format
+// change ledger (formatChanges.js). It is never edited here.
 //
-// Deliberately NOT bumped for content-addressed images (redstring:imageRef).
-// `validateFormatVersion` below hard-throws on any file stamped newer than the
-// reading app, so a 4.2.0 stamp would make every already-deployed build refuse
-// to OPEN the file — failing long before the prototype parsing where the
-// quarantine would have protected the unknown field. A device one release
-// behind would simply fail to load the universe.
+// What the version means: the MAJOR changes only with a breaking change, which
+// comes with a step in the migration ledger (migrations.js). Everything
+// additive is a record that keeps the version where it is, and the file says
+// which records it uses in metadata.features instead. 4.1.0 is where it stood
+// when the ledger started.
 //
-// Since the new fields are additive and optional, a file carrying them IS a
-// valid 4.1.0 file, and nothing keys any behavior off the version number. So
-// not bumping costs nothing and keeps mixed-version devices working.
-export const CURRENT_FORMAT_VERSION = '4.1.0';
+// Who can open a file is metadata.minReaderVersion, not this: every build
+// since v0.12.1 reads a newer minor, and from format-tracking on, a newer
+// major too when the file says its minimum reader is at or below the build's.
+export const CURRENT_FORMAT_VERSION = FORMAT_CHANGES[FORMAT_CHANGES.length - 1].version;
 
 // v4 dataset structure gate (D10). All phases 3–6 complete; v4 is live.
 export const EMIT_V4 = true;
@@ -38,7 +49,9 @@ export const EMIT_V4 = true;
 // Minimum supported version (older versions must be migrated)
 export const MIN_SUPPORTED_VERSION = '1.0.0';
 
-// Version history and breaking changes
+// Version history and breaking changes, in prose. Written into every file as
+// metadata.formatHistory. The record of each change is FORMAT_CHANGES
+// (formatChanges.js); this is its summary and stops at 4.1.0.
 export const VERSION_HISTORY = {
   '4.1.0': {
     date: '2026-07',
@@ -209,30 +222,55 @@ export const validateFormatVersion = (redstringData) => {
     };
   }
   
-  // Check if version is from the future.
-  //
-  // Only a newer MAJOR is genuinely unreadable. Within a major, this format's
-  // contract is additive-and-optional — minor bumps add fields that an older
-  // reader either recognizes or quarantines into `_preserved`, and `stageOf`
-  // in the migration ledger already keys on major alone for exactly this
-  // reason. Refusing a newer minor was stricter than the format itself, and it
-  // is a one-way trap: any build that ever writes a higher minor produces
-  // files that a rolled-back or slightly older build cannot open at all, even
-  // though every byte in them is understood.
-  //
-  // A newer major still hard-fails. That is where structural change lives, and
-  // guessing at it would be worse than refusing.
+  // Who can open it. A file written from format-tracking on says so itself
+  // (metadata.minReaderVersion): the oldest format version whose readers
+  // handle everything in it. That is the whole test, whatever the file's own
+  // version: a newer major whose changes this file doesn't use is readable,
+  // and the parts this build doesn't know are kept in _preserved.
+  const minReader = typeof redstringData?.metadata?.minReaderVersion === 'string'
+    ? redstringData.metadata.minReaderVersion
+    : null;
   const compareToCurrent = compareVersions(fileVersion, CURRENT_FORMAT_VERSION);
-  if (compareToCurrent === 1) {
-    if (fileParsed.major > currentParsed.major) {
+  const tooNewResult = (needed) => ({
+    valid: false,
+    version: fileVersion,
+    minReaderVersion: needed,
+    error: `File version ${fileVersion} is newer than the current app version ${CURRENT_FORMAT_VERSION}. Please update Redstring.`,
+    needsMigration: false,
+    tooNew: true
+  });
+
+  if (minReader && parseVersion(minReader)) {
+    if (compareVersions(minReader, CURRENT_FORMAT_VERSION) === 1) return tooNewResult(minReader);
+    if (compareToCurrent === 1) {
+      console.warn(
+        `[Format] File version ${fileVersion} is newer than this build's ${CURRENT_FORMAT_VERSION}; ` +
+        `it says builds from ${minReader} can read it — reading it. Fields this build does not ` +
+        `recognize are preserved rather than dropped.`
+      );
       return {
-        valid: false,
+        valid: true,
         version: fileVersion,
-        error: `File version ${fileVersion} is newer than the current app version ${CURRENT_FORMAT_VERSION}. Please update Redstring.`,
+        currentVersion: CURRENT_FORMAT_VERSION,
+        minReaderVersion: minReader,
         needsMigration: false,
-        tooNew: true
+        canAutoMigrate: false,
+        newerMinor: fileParsed.major === currentParsed.major,
+        newerMajor: fileParsed.major > currentParsed.major,
+        versionDeclared
       };
     }
+  }
+
+  // A file that doesn't say (every file before format-tracking): go by its
+  // version. Only a newer MAJOR is unreadable then. Within a major the format
+  // is additive-and-optional — fields an older reader either recognizes or
+  // quarantines into `_preserved` — and `stageOf` in the migration ledger keys
+  // on major alone for the same reason. Refusing a newer minor was a one-way
+  // trap: files a slightly older build couldn't open though it understood
+  // every byte.
+  if (compareToCurrent === 1) {
+    if (fileParsed.major > currentParsed.major) return tooNewResult(null);
 
     console.warn(
       `[Format] File version ${fileVersion} is newer than this build's ${CURRENT_FORMAT_VERSION}, ` +
@@ -995,7 +1033,9 @@ const exportGraphEntry = (graph, graphId) => {
             // RDF-style membership relationships
             "rdfs:member": (group.memberInstanceIds || []).map(memberId => ({
               "@id": toIri(memberId)
-            }))
+            })),
+            // Quarantined unknown fields ride back out verbatim (D1/P1.3)
+            ...(group._preserved ? { "_preserved": group._preserved } : {})
           };
         });
       }
@@ -1362,6 +1402,45 @@ const predicatePrototypeIdOf = (edge, nodePrototypes) => {
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
 /**
+ * Write what the file uses into its metadata (format change ledger,
+ * formatChanges.js):
+ *   - features: the records whose fields appear in it, plus any features a
+ *     newer build wrote that this one doesn't know, carried for as long as the
+ *     data they describe is still banked in a `_preserved` bag
+ *   - formatRevision: the newest record this build knows
+ *   - minReaderVersion: the oldest format version that can open it, never
+ *     lower than what a newer writer said for the features carried
+ * Mutates `doc` (just built by the exporter).
+ */
+const stampFormatFeatures = (doc, carried, featureNotes) => {
+  const notes = [featuresOfRoot(doc), ...featureNotes];
+  // v3 connections sit outside the webs, in plain objects.
+  const v3Edges = doc.relationships?.edges;
+  if (v3Edges && typeof v3Edges === 'object') {
+    for (const edge of Object.values(v3Edges)) notes.push(featuresOfEntity('edge', edge));
+  }
+  const { features, hasPreserved } = combineFeatures(notes);
+  const rootBag = doc._preserved && typeof doc._preserved === 'object' ? doc._preserved : null;
+  const rootHasOtherBags = !!rootBag && Object.keys(rootBag).some((key) => key !== 'newerFeatures');
+  const carriedIds = Array.isArray(carried?.ids) ? carried.ids.filter((id) => typeof id === 'string' && !KNOWN_FEATURE_IDS.has(id)) : [];
+  const keepCarried = carriedIds.length > 0 && (hasPreserved || rootHasOtherBags);
+
+  doc.metadata.features = keepCarried ? [...features, ...carriedIds.filter((id) => !features.includes(id))] : features;
+  doc.metadata.formatRevision = LATEST_FORMAT_REVISION;
+  doc.metadata.minReaderVersion = minReaderFor(
+    features,
+    CURRENT_FORMAT_VERSION,
+    keepCarried && typeof carried?.minReaderVersion === 'string' ? carried.minReaderVersion : null
+  );
+
+  // The carried list lives in the root bag only while it means something.
+  if (rootBag && 'newerFeatures' in rootBag && !keepCarried) {
+    const { newerFeatures: _dropped, ...rest } = rootBag;
+    doc._preserved = Object.keys(rest).length > 0 ? rest : undefined;
+  }
+};
+
+/**
  * Export current Zustand store state to .redstring format
  *
  * Each Thing, web (with its connections), layout and summary is built by a
@@ -1401,7 +1480,21 @@ export const exportToRedstring = (storeState, userDomain = null, { emitV4 = EMIT
   const pieces = emitV4 ? cache : null;
   pieces?.begin();
   // `build(time)`: a piece is stamped with the time it's built at.
-  const piece = (kind, id, inputs, build) => (pieces ? pieces.piece(kind, id, inputs, build, now) : build(now));
+  // Each Thing and web notes the format features it uses as it's built (a
+  // cached piece keeps its note), for metadata.features (formatChanges.js).
+  const featureNotes = [];
+  const annotateFor = (kind) => (kind === 'prototype' || kind === 'graph' ? (value) => featuresOfEntity(kind, value) : null);
+  const piece = (kind, id, inputs, build) => {
+    const annotate = annotateFor(kind);
+    if (pieces) {
+      const raw = pieces.piece(kind, id, inputs, build, now, annotate);
+      if (annotate) featureNotes.push(raw.note);
+      return raw;
+    }
+    const value = build(now);
+    if (annotate) featureNotes.push(annotate(value));
+    return value;
+  };
 
   // Create a map of instanceId -> prototypeId for efficient lookup
   const instanceToPrototypeMap = new Map();
@@ -1510,7 +1603,7 @@ export const exportToRedstring = (storeState, userDomain = null, { emitV4 = EMIT
 
   pieces?.end();
 
-  return {
+  const doc = {
     "@context": context,
     // The universe is both Redstring's CognitiveSpace and a SKOS ConceptScheme
     // (P2.4); SCHEME_IRI is what every prototype's skos:inScheme points at.
@@ -1613,6 +1706,8 @@ export const exportToRedstring = (storeState, userDomain = null, { emitV4 = EMIT
     // undefined is dropped by JSON.stringify, so absent when there is none.
     "_preserved": storeState._preserved
   };
+  stampFormatFeatures(doc, storeState._preserved?.newerFeatures, featureNotes);
+  return doc;
   } catch (error) {
     cache?.abort?.();
     console.error('[exportToRedstring] Error during export:', error);
@@ -1629,6 +1724,28 @@ const openingWeb = (graphsMap, openGraphIds) => {
   const id = Array.isArray(openGraphIds) ? openGraphIds.find((gid) => graphsMap.has(gid)) : null;
   if (!id) return { activeGraphId: null, activeDefinitionNodeId: null };
   return { activeGraphId: id, activeDefinitionNodeId: graphsMap.get(id)?.definingNodeIds?.[0] || null };
+};
+
+/**
+ * The features a document says it uses that this build doesn't know, from its
+ * metadata.features and from a list an older build carried in the root bag,
+ * with the minimum reader version that came with them.
+ */
+const readNewerFeatures = (doc) => {
+  const ids = new Set();
+  const listed = doc?.metadata?.features;
+  if (Array.isArray(listed)) for (const id of listed) if (typeof id === 'string') ids.add(id);
+  const carried = doc?._preserved?.newerFeatures;
+  if (Array.isArray(carried?.ids)) for (const id of carried.ids) if (typeof id === 'string') ids.add(id);
+  const unknownFeatures = [...ids].filter((id) => !KNOWN_FEATURE_IDS.has(id));
+  if (unknownFeatures.length === 0) return { unknownFeatures: [], minReaderVersion: null };
+
+  const candidates = [doc?.metadata?.minReaderVersion, carried?.minReaderVersion].filter((v) => typeof v === 'string');
+  const minReaderVersion = candidates.reduce(
+    (best, v) => (best === null || compareFormatVersions(v, best) === 1 ? v : best),
+    null
+  );
+  return { unknownFeatures, minReaderVersion };
 };
 
 /**
@@ -1668,7 +1785,7 @@ export const importFromRedstring = (redstringData, storeActions) => {
     // section read below never has to branch (the historical "prototypeSpace vs
     // legacy vs flat" three-way lives in migrations.js now). It is a near-no-op
     // for current-version files.
-    const { data: processedData, applied } = runMigrations(redstringData, { now: new Date().toISOString() });
+    const { data: processedData, applied, upgraded } = runMigrations(redstringData, { now: new Date().toISOString() });
     if (applied.length > 0) {
       vlog('[Import] Migrations applied:', applied);
     }
@@ -1803,6 +1920,9 @@ export const importFromRedstring = (redstringData, storeActions) => {
               };
             }
             
+            // Carry the quarantine bag onto the store object (opaque cargo, D1/P1.3)
+            if (group._preserved) convertedGroup._preserved = group._preserved;
+
             groupsMap.set(groupId, convertedGroup);
           } catch (error) {
             couldNotRead('group', groupId, error);
@@ -2377,6 +2497,22 @@ export const importFromRedstring = (redstringData, storeActions) => {
     // Carry the file-root quarantine bag through (opaque cargo, D1/P1.3)
     if (processedData._preserved) storeState._preserved = processedData._preserved;
 
+    // Features a newer build wrote that this one doesn't know. Their data is
+    // in _preserved; the list rides in the root bag so the next save still
+    // says the file uses them, and the person hears that an update shows them.
+    const formatNotice = readNewerFeatures(processedData);
+    if (formatNotice.unknownFeatures.length > 0) {
+      storeState._preserved = {
+        ...(storeState._preserved || {}),
+        newerFeatures: { ids: formatNotice.unknownFeatures, minReaderVersion: formatNotice.minReaderVersion }
+      };
+      reportFormatNotice(formatNotice);
+    } else if (storeState._preserved && 'newerFeatures' in storeState._preserved) {
+      const { newerFeatures: _known, ...rest } = storeState._preserved;
+      if (Object.keys(rest).length > 0) storeState._preserved = rest;
+      else delete storeState._preserved;
+    }
+
     // Preserve the universe's original creation timestamp so re-export doesn't
     // reset it to "now" (see export metadata.created).
     if (processedData.metadata?.created) {
@@ -2398,8 +2534,13 @@ export const importFromRedstring = (redstringData, storeActions) => {
         // so an inferred version must never set it.
         migrated: validation.needsMigration && validation.versionDeclared !== false,
         migratedTo: validation.needsMigration ? CURRENT_FORMAT_VERSION : null,
-        versionInferred: validation.versionDeclared === false
-      }
+        versionInferred: validation.versionDeclared === false,
+        // The format change records whose migrate ran on this read.
+        upgraded: upgraded || []
+      },
+      // Features in the file this build doesn't know (written by a newer
+      // Redstring). Empty when there are none. They are kept, not dropped.
+      formatNotice
     };
   } catch (error) {
     console.error('[importFromRedstring] Critical error during import:', error);

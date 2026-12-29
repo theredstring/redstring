@@ -110,11 +110,69 @@ describe('importFromRedstring — newer-minor documents', () => {
     expect(storeState.nodePrototypes.get('p1').name).toBe('Thing');
   });
 
-  it('throws on a document stamped a major ahead', () => {
+  it('throws on a document stamped a major ahead that does not say who can read it', () => {
+    // Every file written before format-tracking: its version is all there is.
     const doc = exportToRedstring(buildState());
     doc.format = 'redstring-v5.0.0';
     doc.metadata = { ...doc.metadata, version: '5.0.0' };
+    delete doc.metadata.minReaderVersion;
 
     expect(() => importFromRedstring(doc)).toThrow(/newer than/);
+  });
+
+  it('throws on a document a major ahead whose minimum reader is past this build', () => {
+    const doc = exportToRedstring(buildState());
+    doc.format = 'redstring-v5.0.0';
+    doc.metadata = { ...doc.metadata, version: '5.0.0', minReaderVersion: '5.0.0' };
+
+    expect(() => importFromRedstring(doc)).toThrow(/newer than/);
+  });
+
+  it('reads a document a major ahead that says this build can read it', () => {
+    // A newer major whose breaking change this particular file doesn't use.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const doc = exportToRedstring(buildState());
+    doc.format = 'redstring-v5.0.0';
+    doc.metadata = { ...doc.metadata, version: '5.0.0', minReaderVersion: '4.0.0' };
+
+    const { storeState } = importFromRedstring(doc);
+    expect(storeState.nodePrototypes.get('p1').name).toBe('Thing');
+  });
+});
+
+describe('validateFormatVersion — minReaderVersion', () => {
+  const at = (version, minReaderVersion) => ({
+    format: `redstring-v${version}`,
+    metadata: { version, minReaderVersion }
+  });
+
+  it('refuses a same-major file whose minimum reader is past this build', () => {
+    const result = validateFormatVersion(at(CURRENT_FORMAT_VERSION, '4.9.0'));
+    expect(result.valid).toBe(false);
+    expect(result.tooNew).toBe(true);
+    expect(result.minReaderVersion).toBe('4.9.0');
+  });
+
+  it('reads a newer major whose minimum reader this build meets, and says so', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const result = validateFormatVersion(at('5.2.0', '4.0.0'));
+    expect(result.valid).toBe(true);
+    expect(result.newerMajor).toBe(true);
+    expect(result.needsMigration).toBe(false);
+  });
+
+  it('ignores an unparseable minimum and goes by the version', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(validateFormatVersion(at('5.0.0', 'soon')).valid).toBe(false);
+    expect(validateFormatVersion(at('4.2.0', 'soon')).valid).toBe(true);
+  });
+
+  it('writes a minimum this build meets into every file', () => {
+    const doc = exportToRedstring({
+      graphs: new Map(), nodePrototypes: new Map(), edges: new Map(), openGraphIds: [],
+      savedNodeIds: new Set(), savedGraphIds: new Set()
+    });
+    expect(doc.metadata.minReaderVersion).toBe('4.0.0');
+    expect(validateFormatVersion(doc).valid).toBe(true);
   });
 });

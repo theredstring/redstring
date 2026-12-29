@@ -11,11 +11,13 @@
  *     (timestamps are injected via the `now` argument).
  *   - Never edit a shipped step's behavior — append a new step instead.
  *   - This module must not import from redstringFormat.js (would be circular);
- *     it is intentionally self-contained. `documentShape.js` is the one
- *     exception: it has no imports of its own, precisely so both can use it.
+ *     it is intentionally self-contained. `documentShape.js` and
+ *     `formatChanges.js` are the exceptions: they have no imports of their
+ *     own, precisely so both can use them.
  */
 
 import { hasRedstringMarkers, notARedstringDocument } from './documentShape.js';
+import { changeOwnedKeysWithAliases, changeOwnedKeyRevisions, pendingChangeMigrations } from './formatChanges.js';
 
 // Normalize a version string ("redstring-v2.0.0-semantic" / "2.0.0-semantic")
 // to its detected form, and to a coarse integer "stage" (major version) used to
@@ -77,7 +79,13 @@ export const ensureCanonicalSections = (data) => {
 };
 
 /**
- * Quarantine whitelists (decision D1). "Known" keys are the union of what the
+ * Quarantine whitelists (decision D1).
+ *
+ * Each set is a frozen base list (the keys known before the format change
+ * ledger) plus the top-level keys the records in formatChanges.js add. A new
+ * field is declared there, not here: listing it in a record is what makes it
+ * known. Leave the base lists alone.
+ * "Known" keys are the union of what the
  * exporter emits and what the importer reads for each entity type, across both
  * the semantic (redstring:/rdfs:/owl:) and legacy-flat spellings. Any top-level
  * key on an entity that is NOT here is treated as unknown future data and moved
@@ -87,15 +95,15 @@ export const ensureCanonicalSections = (data) => {
  * Append a key here when the exporter/importer starts consuming it; never remove
  * one (that would start quarantining data older files legitimately carry).
  */
-export const KNOWN_ROOT_KEYS = new Set([
+const BASE_ROOT_KEYS = [
   '@context', '@type', '@id', 'format', 'metadata',
   'prototypeSpace', 'spatialGraphs', 'relationships',
   'graphs', 'nodePrototypes', 'edges', 'edgePrototypes', // duplicate top-level mirrors (until P1.5)
   'globalSpatialContext', 'userInterface', 'legacy',
   'graphLayouts', 'graphSummaries', '_preserved'
-]);
+];
 
-export const KNOWN_PROTOTYPE_KEYS = new Set([
+const BASE_PROTOTYPE_KEYS = [
   // semantic (emitted)
   '@type', '@id', 'rdfs:label', 'rdfs:comment', 'name', 'description',
   'rdfs:seeAlso', 'rdfs:isDefinedBy', 'rdfs:subClassOf',
@@ -125,9 +133,9 @@ export const KNOWN_PROTOTYPE_KEYS = new Set([
   // ancient legacy nested groupings (read via destructure)
   'spatial', 'media', 'cognitive', 'semantic',
   '_preserved'
-]);
+];
 
-export const KNOWN_INSTANCE_KEYS = new Set([
+const BASE_INSTANCE_KEYS = [
   // semantic (emitted)
   '@type', '@id', 'rdf:type', 'rdfs:label', 'rdfs:comment',
   'redstring:containedIn', 'redstring:spatialContext', 'redstring:visualProperties',
@@ -138,9 +146,9 @@ export const KNOWN_INSTANCE_KEYS = new Set([
   'id', 'prototypeId', 'name', 'description', 'x', 'y', 'scale', 'sizeMul',
   'expanded', 'visible', 'isGroupAnchor', 'anchorForGroupId',
   '_preserved'
-]);
+];
 
-export const KNOWN_GRAPH_KEYS = new Set([
+const BASE_GRAPH_KEYS = [
   // semantic (emitted)
   '@type', '@id', 'rdfs:label', 'rdfs:comment',
   'redstring:definingNodeIds', 'redstring:edgeIds', 'redstring:panOffset',
@@ -152,9 +160,9 @@ export const KNOWN_GRAPH_KEYS = new Set([
   'id', 'name', 'description', 'definingNodeIds', 'edgeIds', 'instances',
   'groups', 'panOffset', 'zoomLevel', 'directed', 'color', 'picture', 'createdAt',
   '_preserved'
-]);
+];
 
-export const KNOWN_EDGE_KEYS = new Set([
+const BASE_EDGE_KEYS = [
   // dual native+RDF format (emitted/read)
   'id', 'sourceId', 'destinationId', 'name', 'description', 'typeNodeId',
   'definitionNodeIds', 'directionality', 'rdfStatements',
@@ -166,7 +174,84 @@ export const KNOWN_EDGE_KEYS = new Set([
   'redstring:semanticMetadata', 'semanticMetadata',
   'prov:wasAttributedTo', 'prov:generatedAtTime',
   '_preserved'
-]);
+];
+
+// Groups were never quarantined before the ledger: the exporter rebuilds each
+// group from named store fields, so a group field an older build didn't know
+// was dropped by it. From format-tracking on, unknown group keys are banked
+// like every other entity's.
+const BASE_GROUP_KEYS = [
+  // semantic (emitted)
+  '@type', '@id', 'rdfs:label', 'rdfs:comment', 'rdfs:member',
+  'redstring:color', 'redstring:memberInstanceIds', 'redstring:semanticMetadata',
+  'redstring:linkedNodePrototypeId', 'redstring:linkedDefinitionIndex',
+  'redstring:hasCustomLayout', 'redstring:anchorInstanceId',
+  // legacy flat (read)
+  'id', 'name', 'description', 'color', 'memberInstanceIds', 'semanticMetadata',
+  'linkedNodePrototypeId', 'linkedDefinitionIndex', 'hasCustomLayout', 'anchorInstanceId',
+  '_preserved'
+];
+
+const known = (base, on) => new Set([...base, ...changeOwnedKeysWithAliases(on)]);
+
+export const KNOWN_ROOT_KEYS = known(BASE_ROOT_KEYS, 'root');
+export const KNOWN_PROTOTYPE_KEYS = known(BASE_PROTOTYPE_KEYS, 'prototype');
+export const KNOWN_INSTANCE_KEYS = known(BASE_INSTANCE_KEYS, 'instance');
+export const KNOWN_GRAPH_KEYS = known(BASE_GRAPH_KEYS, 'graph');
+export const KNOWN_GROUP_KEYS = known(BASE_GROUP_KEYS, 'group');
+export const KNOWN_EDGE_KEYS = known(BASE_EDGE_KEYS, 'edge');
+
+// The keys a record owns, per entity: the ones the restore step may take back
+// out of a `_preserved` bag an older build put them in.
+const OWNED_KEYS = Object.fromEntries(
+  ['root', 'prototype', 'instance', 'graph', 'group', 'edge'].map((on) => [on, changeOwnedKeyRevisions(on)])
+);
+
+const isPlainObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Take a record's keys back out of an entity's `_preserved` bag.
+ *
+ * A build that predates a record banks that record's top-level keys into
+ * `_preserved[itsVersion]` and writes them back out there. This build knows
+ * them, so they belong at the top level again: a banked key moves back up when
+ * the top level lacks it. A banked copy is always removed from the bag, so a
+ * stale copy can't ride along and come back after the field is changed or
+ * cleared.
+ *
+ * When the file's writer knew the record (its formatRevision is at or past the
+ * record's), a banked copy can only be stale, so it is dropped and not moved up.
+ *
+ * Returns the same reference when there is nothing to do.
+ */
+const restoreOwnedKeys = (entity, ownedKeys, fileRevision) => {
+  if (!isPlainObject(entity) || !isPlainObject(entity._preserved) || !ownedKeys || ownedKeys.size === 0) return entity;
+  const writerKnew = (key) => Number.isInteger(fileRevision) && fileRevision >= ownedKeys.get(key);
+
+  let changed = false;
+  const lifted = {};
+  const bag = {};
+  for (const [bucketKey, bucket] of Object.entries(entity._preserved)) {
+    if (!isPlainObject(bucket)) { bag[bucketKey] = bucket; continue; }
+    let rest = null;
+    for (const [key, value] of Object.entries(bucket)) {
+      if (ownedKeys.has(key)) {
+        changed = true;
+        if (!(key in entity) && !(key in lifted) && !writerKnew(key)) lifted[key] = value;
+        if (!rest) rest = { ...bucket };
+        delete rest[key];
+      }
+    }
+    if (!rest) bag[bucketKey] = bucket;
+    else if (Object.keys(rest).length > 0) bag[bucketKey] = rest;
+  }
+  if (!changed) return entity;
+
+  const { _preserved: _old, ...withoutBag } = entity;
+  const out = { ...withoutBag, ...lifted };
+  if (Object.keys(bag).length > 0) out._preserved = bag;
+  return out;
+};
 
 /**
  * Split one entity's top-level keys into known (kept) and unknown (moved into
@@ -174,8 +259,9 @@ export const KNOWN_EDGE_KEYS = new Set([
  * otherwise a new object sharing value references (no deep clone, so Infinity/
  * NaN survive). Any pre-existing `_preserved` bag is merged, not overwritten.
  */
-const quarantineKeys = (entity, knownKeys, version) => {
+const quarantineKeys = (entity, knownKeys, version, ownedKeys = null, fileRevision = null) => {
   if (!entity || typeof entity !== 'object' || Array.isArray(entity)) return entity;
+  entity = restoreOwnedKeys(entity, ownedKeys, fileRevision);
 
   const kept = {};
   const unknown = {};
@@ -200,47 +286,58 @@ const quarantineKeys = (entity, knownKeys, version) => {
 
 /**
  * Walk the canonical structure and quarantine unknown top-level keys on the file
- * root, every prototype, graph, instance, and edge. Pure: builds fresh container
- * objects, never mutates the input, shares leaf values.
+ * root, every prototype, graph, group, instance, and edge. Pure: builds fresh
+ * container objects, never mutates the input, shares leaf values.
+ *
+ * Before quarantining, each entity's record-owned keys are taken back out of
+ * any `_preserved` bag an older build put them in (see restoreOwnedKeys).
+ * `fileRevision` is the file's metadata.formatRevision, when it has one.
  */
-export const quarantineUnknownFields = (data, version) => {
+export const quarantineUnknownFields = (data, version, { fileRevision = null } = {}) => {
   if (!data || typeof data !== 'object') return data;
+  const q = (entity, knownKeys, on) => quarantineKeys(entity, knownKeys, version, OWNED_KEYS[on], fileRevision);
 
-  let out = quarantineKeys(data, KNOWN_ROOT_KEYS, version);
+  let out = q(data, KNOWN_ROOT_KEYS, 'root');
   if (out === data) out = { ...data }; // ensure we never mutate the caller's object
 
   if (out.prototypeSpace?.prototypes && typeof out.prototypeSpace.prototypes === 'object') {
     const next = {};
     for (const [id, proto] of Object.entries(out.prototypeSpace.prototypes)) {
-      next[id] = quarantineKeys(proto, KNOWN_PROTOTYPE_KEYS, version);
+      next[id] = q(proto, KNOWN_PROTOTYPE_KEYS, 'prototype');
     }
     out.prototypeSpace = { ...out.prototypeSpace, prototypes: next };
   }
 
+  const mapEach = (collection, knownKeys, on) => {
+    const next = {};
+    for (const [id, entity] of Object.entries(collection)) next[id] = q(entity, knownKeys, on);
+    return next;
+  };
+
   if (out.spatialGraphs?.graphs && typeof out.spatialGraphs.graphs === 'object') {
     const nextGraphs = {};
     for (const [gid, graph] of Object.entries(out.spatialGraphs.graphs)) {
-      let g = quarantineKeys(graph, KNOWN_GRAPH_KEYS, version);
+      let g = q(graph, KNOWN_GRAPH_KEYS, 'graph');
+      const own = () => { if (g === graph) g = { ...graph }; }; // avoid mutating the input graph
       for (const instKey of ['redstring:instances', 'instances']) {
         const instances = g?.[instKey];
-        if (instances && typeof instances === 'object' && !Array.isArray(instances)) {
-          const nextInst = {};
-          for (const [iid, instance] of Object.entries(instances)) {
-            nextInst[iid] = quarantineKeys(instance, KNOWN_INSTANCE_KEYS, version);
-          }
-          if (g === graph) g = { ...graph }; // avoid mutating the input graph
-          g[instKey] = nextInst;
+        if (isPlainObject(instances)) {
+          own();
+          g[instKey] = mapEach(instances, KNOWN_INSTANCE_KEYS, 'instance');
+        }
+      }
+      for (const groupKey of ['redstring:groups', 'groups']) {
+        const groups = g?.[groupKey];
+        if (isPlainObject(groups)) {
+          own();
+          g[groupKey] = mapEach(groups, KNOWN_GROUP_KEYS, 'group');
         }
       }
       // v4: quarantine unknown keys on graph-scoped edges (D10/P3.3).
       const graphEdges = g?.['redstring:edges'];
-      if (graphEdges && typeof graphEdges === 'object' && !Array.isArray(graphEdges)) {
-        const nextEdges = {};
-        for (const [eid, edge] of Object.entries(graphEdges)) {
-          nextEdges[eid] = quarantineKeys(edge, KNOWN_EDGE_KEYS, version);
-        }
-        if (g === graph) g = { ...graph };
-        g['redstring:edges'] = nextEdges;
+      if (isPlainObject(graphEdges)) {
+        own();
+        g['redstring:edges'] = mapEach(graphEdges, KNOWN_EDGE_KEYS, 'edge');
       }
       nextGraphs[gid] = g;
     }
@@ -248,11 +345,7 @@ export const quarantineUnknownFields = (data, version) => {
   }
 
   if (out.relationships?.edges && typeof out.relationships.edges === 'object') {
-    const nextEdges = {};
-    for (const [eid, edge] of Object.entries(out.relationships.edges)) {
-      nextEdges[eid] = quarantineKeys(edge, KNOWN_EDGE_KEYS, version);
-    }
-    out.relationships = { ...out.relationships, edges: nextEdges };
+    out.relationships = { ...out.relationships, edges: mapEach(out.relationships.edges, KNOWN_EDGE_KEYS, 'edge') };
   }
 
   return out;
@@ -396,8 +489,10 @@ export const MIGRATIONS = [
  * @param {Object} [opts]
  * @param {string|null} [opts.now] - ISO timestamp to stamp on migrated metadata
  *   (injected for purity/determinism; pass a fixed value in tests)
- * @returns {{ data: Object, applied: string[] }} migrated data and the list of
- *   applied step labels (e.g. ['1.0.0→2.0.0-semantic', '2.0.0-semantic→3.0.0'])
+ * @returns {{ data: Object, applied: string[], upgraded: string[] }} migrated
+ *   data, the list of applied step labels (e.g. ['1.0.0→2.0.0-semantic',
+ *   '2.0.0-semantic→3.0.0']), and the ids of the format change records whose
+ *   migrate ran
  */
 export function runMigrations(data, { now = null } = {}) {
   const startVersion = detectFormatVersion(data);
@@ -413,9 +508,12 @@ export function runMigrations(data, { now = null } = {}) {
   // would coerce, and avoids cloning large current-version files on every load.
   // Quarantine still runs so unknown future fields (e.g. a v4 file opened by an
   // older install) survive instead of being dropped.
+  const fileRevision = Number.isInteger(data?.metadata?.formatRevision) ? data.metadata.formatRevision : null;
   if (steps.length === 0) {
     const canonical = ensureCanonicalSections(data);
-    return { data: quarantineUnknownFields(canonical, startVersion), applied: [] };
+    const quarantined = quarantineUnknownFields(canonical, startVersion, { fileRevision });
+    const { data: upgradedData, upgraded } = runChangeMigrations(quarantined, fileRevision, now);
+    return { data: upgradedData, applied: [], upgraded };
   }
 
   // Migration path: clone first so step transforms and metadata stamping never
@@ -433,7 +531,9 @@ export function runMigrations(data, { now = null } = {}) {
   }
 
   working = ensureCanonicalSections(working);
-  working = quarantineUnknownFields(working, startVersion);
+  working = quarantineUnknownFields(working, startVersion, { fileRevision });
+  const changeResult = runChangeMigrations(working, fileRevision, now);
+  working = changeResult.data;
 
   working.metadata = { ...(working.metadata || {}) };
   working.metadata.version = finalTo;
@@ -443,5 +543,20 @@ export function runMigrations(data, { now = null } = {}) {
   working.metadata.migrationsApplied = applied;
   working.format = `redstring-v${finalTo}`;
 
-  return { data: working, applied };
+  return { data: working, applied, upgraded: changeResult.upgraded };
 }
+
+/**
+ * Run the `migrate` of every format change record newer than the file's
+ * formatRevision (formatChanges.js). Those are content upgrades within a major
+ * version, after the shape is canonical and the quarantine has run. Each is
+ * pure and idempotent, so a file an older build re-saved can safely meet one
+ * again. Returns the record ids that ran.
+ */
+const runChangeMigrations = (data, fileRevision, now) => {
+  const pending = pendingChangeMigrations(fileRevision);
+  if (pending.length === 0) return { data, upgraded: [] };
+  let working = clone(data);
+  for (const change of pending) working = change.migrate(working, { now });
+  return { data: working, upgraded: pending.map((change) => change.id) };
+};

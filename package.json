@@ -62,6 +62,7 @@
     "deploy:gcp:oauth:test": "./deployment/gcp/deploy_oauth_test.sh",
     "setup:gcp": "./deployment/gcp/setup.sh",
     "test": "vitest",
+    "format:fixture": "node scripts/format-changes/write-fixture.mjs",
     "test:ci": "node scripts/check-known-failures.mjs",
     "formula-bank:fetch": "node scripts/formula-bank/fetch-wikidata.mjs",
     "formula-bank:build": "node scripts/formula-bank/build-bank.mjs",

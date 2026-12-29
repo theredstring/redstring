@@ -26,6 +26,7 @@ These describe older format versions that the system must remain capable of read
 
 | File | Summary | Key for |
 |------|---------|---------|
+| [FORMAT_CHANGES.md](../documentation/data-format/FORMAT_CHANGES.md) | The format change ledger (`src/formats/formatChanges.js`): one record per change, `metadata.features` / `formatRevision` / `minReaderVersion` in every file, how readers treat files from newer builds, how to add a field | **Any new field in a `.redstring` file.** Read before touching the export or the version |
 | [REDSTRING_FORMAT_VERSIONING.md](../documentation/data-format/REDSTRING_FORMAT_VERSIONING.md) | Version history, ledger-based migration system, auto-upgrade on file load, compatibility guarantees | Understanding how old files get upgraded; adding a new version |
 | [MIGRATION_GUIDE.md](../documentation/data-format/MIGRATION_GUIDE.md) | How to migrate semantic query API usage between versions; documents the additive API approach (no breaking changes) | Updating call sites when semantic API changes |
 | [UNIVERSE_FILE_SIZE.md](../documentation/data-format/UNIVERSE_FILE_SIZE.md) | Reading and writing big `.redstring` files a piece at a time as bytes (`src/formats/universeBytes.js`), compact writing for large universes, the Git 50 MB cap, and the limits that remain | Any change to how universe files are saved, loaded, or synced; anything that would hold a whole universe as one string |
