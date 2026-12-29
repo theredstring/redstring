@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTheme } from '../../hooks/useTheme.js';
-import PanelIconButton from '../shared/PanelIconButton.jsx';
+import { SettingsRow, SettingsButton } from './SettingsLayout.jsx';
 import FileAccessModal from '../modals/FileAccessModal.jsx';
 
 /**
@@ -96,28 +96,23 @@ const ModalGallery = () => {
   };
 
   return (
-    <div>
+    <>
       {MODALS.map((modal) => (
-        <div className="settings-row" key={modal.key}>
-          <div className="settings-row-label">
-            {modal.name}
-            <div className="settings-row-description">
+        <SettingsRow
+          key={modal.key}
+          title={modal.name}
+          description={(
+            <>
               {modal.note}
               {lastAction[modal.key] && (
                 <span style={{ color: theme.canvas.textPrimary }}>
                   {' '}Last pressed: <strong>{lastAction[modal.key]}</strong>
                 </span>
               )}
-            </div>
-          </div>
-          <PanelIconButton
-            label="Show"
-            labelFontSize={11}
-            variant="outline"
-            onClick={() => setOpenKey(modal.key)}
-            style={{ padding: '5px 12px', flexShrink: 0 }}
-          />
-        </div>
+            </>
+          )}
+          control={<SettingsButton label="Show" onClick={() => setOpenKey(modal.key)} />}
+        />
       ))}
 
       {open && typeof document !== 'undefined' && createPortal(
@@ -128,7 +123,7 @@ const ModalGallery = () => {
         </div>,
         document.body
       )}
-    </div>
+    </>
   );
 };
 

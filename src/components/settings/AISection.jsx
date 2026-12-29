@@ -2,7 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { Eye, EyeOff, CheckCircle, AlertCircle, Trash2, RefreshCw, Plug, Save, Pencil, SlidersHorizontal } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme.js';
 import PanelIconButton from '../shared/PanelIconButton.jsx';
-import MaroonSlider from '../MaroonSlider.jsx';
+import {
+  SettingsPage, SettingsSection, SettingsRow, SettingsNote, SettingsBlock,
+  SettingsButton, SettingsButtons, OptionGroup
+} from './SettingsLayout.jsx';
 import apiKeyManager from '../../services/apiKeyManager.js';
 import { useProviderModels } from '../../hooks/useProviderModels.js';
 import { getProviderLabel } from '../../services/modelCatalog.js';
@@ -50,8 +53,8 @@ const WIZARD_DESTINATION_OPTIONS = [
 ];
 
 /**
- * AI Settings Section - Adapted to Settings Modal patterns
- * Uses settings-row, selects, and inline controls
+ * AI Settings Section, built from the shared Settings layout pieces
+ * (SettingsLayout.jsx), with selects and inline controls
  */
 const AISection = () => {
   const theme = useTheme();
@@ -431,15 +434,420 @@ const AISection = () => {
     setExistingKeyInfo(null);
   };
 
-  return (
-    <div>
-      <div className="settings-section-subtitle">API Configuration</div>
+  // A test or save result, under the row whose button produced it. A plain
+  // function rather than a component declared in here: a component type made
+  // inside the render is a new type every render (see SettingsLayout.jsx).
+  const result = (ok, children) => {
+    const tone = ok ? theme.alert.success : theme.alert.error;
+    const Icon = ok ? CheckCircle : AlertCircle;
+    return (
+      <div
+        role={ok ? 'status' : 'alert'}
+        style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '10px', backgroundColor: tone.bg, color: tone.text, border: `1px solid ${tone.border}`, borderRadius: '6px', fontSize: '0.8rem', overflow: 'hidden' }}
+      >
+        <Icon size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+        <span style={{ wordBreak: 'break-word', overflowWrap: 'anywhere', minWidth: 0 }}>{children}</span>
+      </div>
+    );
+  };
 
-      {/* Existing Key Status */}
+  const results = (error || success) ? (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      {error && result(false, error)}
+      {success && result(true, success)}
+    </div>
+  ) : null;
+
+  const keyEyeButton = (extra = {}) => (
+    <PanelIconButton
+      icon={showKey ? EyeOff : Eye}
+      size={16}
+      onClick={() => setShowKey(!showKey)}
+      title={showKey ? 'Hide key' : 'Show key'}
+      style={{ position: 'absolute', right: '6px' }}
+      {...extra}
+    />
+  );
+
+  // The form, up to where a local server's own section breaks in.
+  const formHead = (
+    <>
+      <SettingsRow
+        title="Provider"
+        description={savedProviders.length > 1
+          ? 'AI service to use. Switching keeps each saved key.'
+          : 'AI service to use'}
+        control={(
+          <select
+            value={provider}
+            onChange={(e) => handleProviderChange(e.target.value)}
+            disabled={isLoading}
+            className="modal-input"
+          >
+            {providers.map(p => (
+              <option key={p.id} value={p.id}>
+                {savedProviders.includes(p.id) ? `${p.name} (key saved)` : p.name}
+              </option>
+            ))}
+            <option value="local">Local LLM Server</option>
+            {(apple?.available || provider === 'apple') && <option value="apple">{APPLE_LABEL}</option>}
+          </select>
+        )}
+      />
+
+      {provider === 'custom' && (
+        <SettingsRow
+          title="Provider Name"
+          description="Custom name"
+          control={(
+            <input
+              type="text"
+              value={customProviderName}
+              onChange={(e) => setCustomProviderName(e.target.value)}
+              placeholder="My Custom AI"
+              disabled={isLoading}
+              className="modal-input"
+            />
+          )}
+        />
+      )}
+
+      {/* Apple's on-device model */}
+      {provider === 'apple' && (
+        <SettingsNote>
+          {"Runs on this device with Apple's own model: nothing leaves it, and there is no key. "
+            + "It can chat with you about your universe, but it can't build or edit: its window is "
+            + "too small for the Wizard's tools. The Druid can use it too, in its own settings."}
+          {apple && !apple.available && <div style={{ marginTop: 6 }}>{unavailableReason(apple)}</div>}
+        </SettingsNote>
+      )}
+
+      {/* Model Selection (non-local providers) */}
+      {!onDevice && (
+        <SettingsRow
+          title="Model"
+          description={isLoadingModels
+            ? `Loading ${getProviderLabel(provider)}'s current models…`
+            : isLive
+              ? `Live from ${getProviderLabel(provider)}, newest first`
+              : modelsNeedKey
+                ? savedProviders.includes(provider)
+                  ? `Your saved ${getProviderLabel(provider)} key is stored. Re-enter it above to load current models.`
+                  : `Add your ${getProviderLabel(provider)} key above to load current models`
+                : `Couldn't reach ${getProviderLabel(provider)}. Showing a short built-in list.`}
+          control={(
+            <div className="settings-row-control" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {providerModels.length > 0 ? (
+                <>
+                  <select
+                    value={isCustomModel ? 'custom' : model}
+                    onChange={(e) => {
+                      if (e.target.value === 'custom') {
+                        setUseCustomModel(true);
+                        setModel('');
+                      } else {
+                        setUseCustomModel(false);
+                        setModel(e.target.value);
+                      }
+                    }}
+                    disabled={isLoading}
+                    className="modal-input"
+                  >
+                    {providerModels.map(m => (
+                      <option key={m.id} value={m.id}>{m.name}</option>
+                    ))}
+                    <option value="custom">Custom...</option>
+                  </select>
+
+                  <PanelIconButton
+                    icon={RefreshCw}
+                    size={12}
+                    label="Refresh models"
+                    labelFontSize={11}
+                    variant="outline"
+                    onClick={refreshModels}
+                    disabled={isLoadingModels}
+                    title="Re-fetch the model list (cached for 24h)"
+                    style={{ alignSelf: 'flex-start' }}
+                  />
+
+                  {isCustomModel && (
+                    <input
+                      type="text"
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                      placeholder="gpt-4o"
+                      disabled={isLoading}
+                      className="modal-input"
+                    />
+                  )}
+                </>
+              ) : (
+                <input
+                  type="text"
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  placeholder={apiKeyManager.getDefaultModel(provider)}
+                  disabled={isLoading}
+                  className="modal-input"
+                />
+              )}
+            </div>
+          )}
+        />
+      )}
+
+      {/* Recent OpenRouter Models */}
+      {provider === 'openrouter' && recentModels.length > 0 && (
+        <SettingsRow
+          title="Recent"
+          description="Previously used models"
+          control={(
+            <select
+              value=""
+              onChange={(e) => handleRecentModelSelect(e.target.value)}
+              className="modal-input"
+            >
+              <option value="">Select recent...</option>
+              {recentModels.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          )}
+        />
+      )}
+
+      {/* Advanced Settings */}
+      {showAdvanced && !onDevice && (
+        <SettingsRow
+          title="Endpoint"
+          description="Advanced: a custom API URL"
+          control={(
+            <input
+              type="url"
+              value={endpoint}
+              onChange={(e) => setEndpoint(e.target.value)}
+              placeholder={apiKeyManager.getDefaultEndpoint(provider)}
+              disabled={isLoading}
+              className="modal-input"
+              style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
+            />
+          )}
+        />
+      )}
+
+      {!onDevice && !showAdvanced && (
+        <SettingsRow
+          control={(
+            <PanelIconButton
+              icon={SlidersHorizontal}
+              size={13}
+              label="Show advanced settings"
+              labelFontSize={11}
+              onClick={() => setShowAdvanced(true)}
+            />
+          )}
+        />
+      )}
+
+      {/* API Key Input */}
+      {!onDevice && (
+        <SettingsRow
+          title="API Key"
+          description={<>Your provider key<br />{KEY_STORAGE_NOTE}</>}
+          control={(!isEditingExisting || allowKeyEdit) ? (
+            <div className="settings-row-control" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <input
+                type={showKey ? 'text' : 'password'}
+                value={apiKey}
+                onChange={(e) => {
+                  const newKey = e.target.value;
+                  setApiKey(newKey);
+                  // Auto-detect provider
+                  if (newKey.startsWith('sk-ant-')) handleProviderChange('anthropic');
+                  else if (newKey.startsWith('sk-or-')) handleProviderChange('openrouter');
+                  else if (newKey.startsWith('sk-proj-')) handleProviderChange('openai');
+                }}
+                placeholder="sk-..."
+                disabled={isLoading}
+                className="modal-input"
+                style={{ paddingRight: '40px' }}
+              />
+              {keyEyeButton({ disabled: isLoading })}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', color: theme.canvas.textSecondary }}>
+              Using existing key
+              <PanelIconButton
+                icon={Pencil}
+                size={13}
+                label="Edit"
+                labelFontSize={11}
+                variant="outline"
+                onClick={() => { setAllowKeyEdit(true); setShowKey(false); }}
+                style={{ padding: '4px 12px' }}
+              />
+            </div>
+          )}
+        />
+      )}
+    </>
+  );
+
+  // A local server's presets, address and connection test: its own section.
+  const localServer = provider === 'local' && (
+    <SettingsSection title="Local Server Presets">
+      <SettingsBlock>
+        <SettingsButtons align="start">
+          {localPresets.map(preset => (
+            <SettingsButton
+              key={preset.id}
+              label={(
+                <>
+                  {preset.name}{' '}
+                  <span style={{ opacity: 0.7 }}>:{preset.defaultPort}</span>
+                </>
+              )}
+              active={selectedPreset?.id === preset.id}
+              onClick={() => handlePresetSelect(preset)}
+              disabled={isLoading}
+              title={`${preset.name} on port ${preset.defaultPort}`}
+              style={{ flexShrink: undefined }}
+            />
+          ))}
+        </SettingsButtons>
+      </SettingsBlock>
+
+      {selectedPreset && (
+        <SettingsNote style={{ color: theme.canvas.textPrimary }}>
+          {selectedPreset.setupInstructions}
+        </SettingsNote>
+      )}
+
+      <SettingsRow
+        title="Endpoint"
+        description="Server URL"
+        control={(
+          <input
+            type="text"
+            value={endpoint}
+            onChange={(e) => setEndpoint(e.target.value)}
+            placeholder="http://localhost:11434/v1/chat/completions"
+            disabled={isLoading}
+            className="modal-input"
+            style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
+          />
+        )}
+      />
+
+      {/* Suggestions are choices, so they get pills like every other
+          choice in the modal rather than a run of underlined text. They
+          sit under the Model field they fill in. */}
+      <SettingsRow
+        title="Model"
+        description="Model name"
+        control={(
+          <input
+            type="text"
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            placeholder="llama2"
+            disabled={isLoading}
+            className="modal-input"
+          />
+        )}
+      >
+        {selectedPreset?.commonModels.length > 0 && (
+          <>
+            <div className="settings-row-description" style={{ marginBottom: '6px' }}>Suggested models</div>
+            <SettingsButtons align="start">
+              {selectedPreset.commonModels.map(m => (
+                <SettingsButton
+                  key={m}
+                  label={m}
+                  active={model === m}
+                  onClick={() => setModel(m)}
+                  style={{ flexShrink: undefined }}
+                />
+              ))}
+            </SettingsButtons>
+          </>
+        )}
+      </SettingsRow>
+
+      <SettingsRow
+        title="Test Connection"
+        control={(
+          <PanelIconButton
+            icon={Plug}
+            size={14}
+            label={isTestingConnection ? 'Testing...' : 'Test'}
+            labelFontSize={11}
+            variant="outline"
+            onClick={testLocalConnection}
+            disabled={isTestingConnection || !endpoint}
+          />
+        )}
+      >
+        {connectionTestResult && (
+          result(connectionTestResult.success, connectionTestResult.message)
+        )}
+      </SettingsRow>
+    </SettingsSection>
+  );
+
+  // After the local server's section: its optional key, then Save.
+  const formTail = (
+    <>
+      {provider === 'local' && (
+        <SettingsRow
+          title="API Key"
+          description={<>Optional (leave empty if not needed)<br />{KEY_STORAGE_NOTE}</>}
+          control={(
+            <div className="settings-row-control" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <input
+                type={showKey ? 'text' : 'password'}
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="Optional"
+                disabled={isLoading}
+                className="modal-input"
+                style={{ paddingRight: '40px' }}
+              />
+              {keyEyeButton()}
+            </div>
+          )}
+        />
+      )}
+
+      {/* The section's one primary action, so it takes the solid variant
+          — the same weight the panel gives "New" in the universe list. What
+          saving said goes under it. */}
+      <SettingsRow
+        control={(
+          <PanelIconButton
+            icon={Save}
+            size={14}
+            label={isLoading ? 'Saving...' : isEditingExisting ? 'Save' : 'Store API Key'}
+            labelFontSize={12}
+            variant="solid"
+            onClick={handleSubmit}
+            disabled={isLoading || (!onDevice && !apiKey.trim() && !(isEditingExisting && !allowKeyEdit))}
+            style={{ padding: '8px 20px' }}
+          />
+        )}
+      >
+        {results}
+      </SettingsRow>
+    </>
+  );
+
+  return (
+    <SettingsPage>
       {existingKeyInfo && (
-        <>
-          <div className="settings-row">
-            <div className="settings-row-label">
+        <SettingsSection title="API Configuration">
+          <SettingsRow
+            title={(
               <div style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -452,596 +860,131 @@ const AISection = () => {
                 <CheckCircle size={16} />
                 <span>API Key Configured</span>
               </div>
-            </div>
-          </div>
-
-          <div className="settings-row">
-            <div className="settings-row-label">Provider</div>
-            <div className="ai-value">{existingKeyInfo.provider}</div>
-          </div>
-
-          <div className="settings-row">
-            <div className="settings-row-label">Model</div>
-            <div className="ai-value">{existingKeyInfo.model}</div>
-          </div>
-
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Endpoint
-              <div className="settings-row-description" style={{ fontSize: '0.7rem', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+            )}
+          />
+          <SettingsRow title="Provider" control={<div className="ai-value">{existingKeyInfo.provider}</div>} />
+          <SettingsRow title="Model" control={<div className="ai-value">{existingKeyInfo.model}</div>} />
+          <SettingsRow
+            title="Endpoint"
+            description={(
+              <span style={{ fontSize: '0.7rem', fontFamily: 'monospace', wordBreak: 'break-all' }}>
                 {existingKeyInfo.endpoint}
-              </div>
-            </div>
-          </div>
-
-          <div className="settings-row">
-            <div className="settings-row-label">Test Connection</div>
-            <PanelIconButton
-              icon={Plug}
-              size={14}
-              label={isValidating ? 'Testing...' : 'Test API Key'}
-              labelFontSize={11}
-              variant="outline"
-              onClick={handleTestKey}
-              disabled={isValidating}
-            />
-          </div>
-
-          {/* Test result messages */}
-          {error && (
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '10px', backgroundColor: theme.alert.error.bg, color: theme.alert.error.text, border: `1px solid ${theme.alert.error.border}`, borderRadius: '6px', fontSize: '0.8rem', margin: '0 0 12px 0', overflow: 'hidden' }}>
-              <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-              <span style={{ wordBreak: 'break-word', overflowWrap: 'anywhere', minWidth: 0 }}>{error}</span>
-            </div>
-          )}
-
-          {success && (
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '10px', backgroundColor: theme.alert.success.bg, color: theme.alert.success.text, border: `1px solid ${theme.alert.success.border}`, borderRadius: '6px', fontSize: '0.8rem', margin: '0 0 12px 0', overflow: 'hidden' }}>
-              <CheckCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-              <span style={{ wordBreak: 'break-word', overflowWrap: 'anywhere', minWidth: 0 }}>{success}</span>
-            </div>
-          )}
-
-          <div className="settings-row" style={{ borderBottom: 'none', paddingBottom: '0' }}>
-            <div className="settings-row-label">Actions</div>
-            {/* Remove is not colour-coded. Destructive actions in the panel
-                wear the same ghost/outline as everything else — the maroon
-                hover ring is the only emphasis in this language. */}
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              </span>
+            )}
+          />
+          <SettingsRow
+            title="Test Connection"
+            control={(
               <PanelIconButton
-                icon={Pencil}
+                icon={Plug}
                 size={14}
-                label="Update"
-                labelFontSize={11}
-                variant="solid"
-                onClick={beginEditConfiguration}
-              />
-              <PanelIconButton
-                icon={Trash2}
-                size={14}
-                label="Remove"
+                label={isValidating ? 'Testing...' : 'Test API Key'}
                 labelFontSize={11}
                 variant="outline"
-                onClick={handleRemoveKey}
-                disabled={isLoading}
+                onClick={handleTestKey}
+                disabled={isValidating}
               />
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* Configuration Form */}
-      {!existingKeyInfo && (
-        <div>
-
-          {/* Provider Selection */}
-          <div className="settings-row">
-            <div className="settings-row-label">
-              Provider
-              <div className="settings-row-description">
-                {savedProviders.length > 1
-                  ? 'AI service to use. Switching keeps each saved key.'
-                  : 'AI service to use'}
-              </div>
-            </div>
-            <select
-              value={provider}
-              onChange={(e) => handleProviderChange(e.target.value)}
-              disabled={isLoading}
-              className="modal-input"
-            >
-              {providers.map(p => (
-                <option key={p.id} value={p.id}>
-                  {savedProviders.includes(p.id) ? `${p.name} (key saved)` : p.name}
-                </option>
-              ))}
-              <option value="local">Local LLM Server</option>
-              {(apple?.available || provider === 'apple') && <option value="apple">{APPLE_LABEL}</option>}
-            </select>
-          </div>
-
-          {/* Custom Provider Name */}
-          {provider === 'custom' && (
-            <div className="settings-row">
-              <div className="settings-row-label">
-                Provider Name
-                <div className="settings-row-description">Custom name</div>
-              </div>
-              <input
-                type="text"
-                value={customProviderName}
-                onChange={(e) => setCustomProviderName(e.target.value)}
-                placeholder="My Custom AI"
-                disabled={isLoading}
-                className="modal-input"
-              />
-            </div>
-          )}
-
-          {/* Apple's on-device model */}
-          {provider === 'apple' && (
-            <div className="settings-row-description" style={{ padding: '8px 0', lineHeight: 1.5 }}>
-              {"Runs on this device with Apple's own model: nothing leaves it, and there is no key. "
-                + "It can chat with you about your universe, but it can't build or edit: its window is "
-                + "too small for the Wizard's tools. The Druid can use it too, in its own settings."}
-              {apple && !apple.available && <div style={{ marginTop: 6 }}>{unavailableReason(apple)}</div>}
-            </div>
-          )}
-
-          {/* Local LLM Presets */}
-          {provider === 'local' && (
-            <>
-              <div className="settings-section-subtitle">Local Server Presets</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
-                {localPresets.map(preset => (
-                  <PanelIconButton
-                    key={preset.id}
-                    label={
-                      <>
-                        {preset.name}{' '}
-                        <span style={{ opacity: 0.7 }}>:{preset.defaultPort}</span>
-                      </>
-                    }
-                    labelFontSize={11}
-                    variant="outline"
-                    active={selectedPreset?.id === preset.id}
-                    onClick={() => handlePresetSelect(preset)}
-                    disabled={isLoading}
-                    title={`${preset.name} on port ${preset.defaultPort}`}
-                    style={{ padding: '5px 12px' }}
-                  />
-                ))}
-              </div>
-
-              {selectedPreset && (
-                <div style={{ fontSize: '0.75rem', color: theme.canvas.textPrimary, padding: '8px 0', borderBottom: `1px solid ${theme.darkMode ? 'rgba(222,218,218,0.1)' : 'rgba(38,0,0,0.08)'}` }}>
-                  {selectedPreset.setupInstructions}
-                </div>
-              )}
-
-              <div className="settings-row">
-                <div className="settings-row-label">
-                  Endpoint
-                  <div className="settings-row-description">Server URL</div>
-                </div>
-                <input
-                  type="text"
-                  value={endpoint}
-                  onChange={(e) => setEndpoint(e.target.value)}
-                  placeholder="http://localhost:11434/v1/chat/completions"
-                  disabled={isLoading}
-                  className="modal-input"
-                  style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
-                />
-              </div>
-
-              <div className="settings-row">
-                <div className="settings-row-label">
-                  Model
-                  <div className="settings-row-description">Model name</div>
-                </div>
-                <input
-                  type="text"
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  placeholder="llama2"
-                  disabled={isLoading}
-                  className="modal-input"
-                />
-              </div>
-
-              {/* Suggestions are choices, so they get pills like every other
-                  choice in the modal rather than a run of underlined text. */}
-              {selectedPreset?.commonModels.length > 0 && (
-                <div style={{ fontSize: '0.7rem', color: theme.canvas.textSecondary, paddingBottom: '10px', borderBottom: `1px solid ${theme.canvas.border}` }}>
-                  <div style={{ marginBottom: '6px' }}>Suggested models</div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                    {selectedPreset.commonModels.map(m => (
-                      <PanelIconButton
-                        key={m}
-                        label={m}
-                        labelFontSize={11}
-                        variant="outline"
-                        active={model === m}
-                        onClick={() => setModel(m)}
-                        style={{ padding: '4px 12px' }}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="settings-row" style={{ borderBottom: 'none' }}>
-                <div className="settings-row-label">Test Connection</div>
+            )}
+          >
+            {results}
+          </SettingsRow>
+          {/* Remove is not colour-coded. Destructive actions in the panel
+              wear the same ghost/outline as everything else — the maroon
+              hover ring is the only emphasis in this language. */}
+          <SettingsRow
+            title="Actions"
+            control={(
+              <SettingsButtons>
                 <PanelIconButton
-                  icon={Plug}
+                  icon={Pencil}
                   size={14}
-                  label={isTestingConnection ? 'Testing...' : 'Test'}
+                  label="Update"
+                  labelFontSize={11}
+                  variant="solid"
+                  onClick={beginEditConfiguration}
+                />
+                <PanelIconButton
+                  icon={Trash2}
+                  size={14}
+                  label="Remove"
                   labelFontSize={11}
                   variant="outline"
-                  onClick={testLocalConnection}
-                  disabled={isTestingConnection || !endpoint}
-                />
-              </div>
-
-              {connectionTestResult && (
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  padding: '8px 12px',
-                  backgroundColor: connectionTestResult.success ? theme.alert.success.bg : theme.alert.error.bg,
-                  color: connectionTestResult.success ? theme.alert.success.text : theme.alert.error.text,
-                  border: `1px solid ${connectionTestResult.success ? theme.alert.success.border : theme.alert.error.border}`,
-                  borderRadius: '6px',
-                  fontSize: '0.75rem',
-                  marginBottom: '12px'
-                }}>
-                  {connectionTestResult.success ? <CheckCircle size={14} /> : <AlertCircle size={14} />}
-                  <span>{connectionTestResult.message}</span>
-                </div>
-              )}
-
-              <hr className="settings-section-divider" />
-            </>
-          )}
-
-          {/* Model Selection (non-local providers) */}
-          {!onDevice && (
-            <div className="settings-row">
-              <div className="settings-row-label">
-                Model
-                <div className="settings-row-description">
-                  {isLoadingModels
-                    ? `Loading ${getProviderLabel(provider)}'s current models…`
-                    : isLive
-                      ? `Live from ${getProviderLabel(provider)}, newest first`
-                      : modelsNeedKey
-                        ? savedProviders.includes(provider)
-                          ? `Your saved ${getProviderLabel(provider)} key is stored. Re-enter it above to load current models.`
-                          : `Add your ${getProviderLabel(provider)} key above to load current models`
-                        : `Couldn't reach ${getProviderLabel(provider)}. Showing a short built-in list.`}
-                </div>
-              </div>
-              <div className="settings-row-control" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {providerModels.length > 0 ? (
-                  <>
-                    <select
-                      value={isCustomModel ? 'custom' : model}
-                      onChange={(e) => {
-                        if (e.target.value === 'custom') {
-                          setUseCustomModel(true);
-                          setModel('');
-                        } else {
-                          setUseCustomModel(false);
-                          setModel(e.target.value);
-                        }
-                      }}
-                      disabled={isLoading}
-                      className="modal-input"
-                    >
-                      {providerModels.map(m => (
-                        <option key={m.id} value={m.id}>{m.name}</option>
-                      ))}
-                      <option value="custom">Custom...</option>
-                    </select>
-
-                    <PanelIconButton
-                      icon={RefreshCw}
-                      size={12}
-                      label="Refresh models"
-                      labelFontSize={11}
-                      variant="outline"
-                      onClick={refreshModels}
-                      disabled={isLoadingModels}
-                      title="Re-fetch the model list (cached for 24h)"
-                      style={{ alignSelf: 'flex-start' }}
-                    />
-
-                    {isCustomModel && (
-                      <input
-                        type="text"
-                        value={model}
-                        onChange={(e) => setModel(e.target.value)}
-                        placeholder="gpt-4o"
-                        disabled={isLoading}
-                        className="modal-input"
-                      />
-                    )}
-                  </>
-                ) : (
-                  <input
-                    type="text"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    placeholder={apiKeyManager.getDefaultModel(provider)}
-                    disabled={isLoading}
-                    className="modal-input"
-                  />
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Recent OpenRouter Models */}
-          {provider === 'openrouter' && recentModels.length > 0 && (
-            <div className="settings-row">
-              <div className="settings-row-label">
-                Recent
-                <div className="settings-row-description">Previously used models</div>
-              </div>
-              <select
-                value=""
-                onChange={(e) => handleRecentModelSelect(e.target.value)}
-                className="modal-input"
-              >
-                <option value="">Select recent...</option>
-                {recentModels.map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {/* Advanced Settings */}
-          {showAdvanced && !onDevice && (
-            <>
-              <div className="settings-section-subtitle">Advanced</div>
-              <div className="settings-row">
-                <div className="settings-row-label">
-                  Endpoint
-                  <div className="settings-row-description">Custom API URL</div>
-                </div>
-                <input
-                  type="url"
-                  value={endpoint}
-                  onChange={(e) => setEndpoint(e.target.value)}
-                  placeholder={apiKeyManager.getDefaultEndpoint(provider)}
+                  onClick={handleRemoveKey}
                   disabled={isLoading}
-                  className="modal-input"
-                  style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
                 />
-              </div>
-            </>
-          )}
-
-          {!onDevice && !showAdvanced && (
-            <div className="settings-row">
-              <div className="settings-row-label"></div>
-              <PanelIconButton
-                icon={SlidersHorizontal}
-                size={13}
-                label="Show advanced settings"
-                labelFontSize={11}
-                onClick={() => setShowAdvanced(true)}
-              />
-            </div>
-          )}
-
-          {/* API Key Input */}
-          {!onDevice && (
-            <div className="settings-row">
-              <div className="settings-row-label">
-                API Key
-                <div className="settings-row-description">Your provider key</div>
-                <div className="settings-row-description">{KEY_STORAGE_NOTE}</div>
-              </div>
-              {(!isEditingExisting || allowKeyEdit) ? (
-                <div className="settings-row-control" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <input
-                    type={showKey ? 'text' : 'password'}
-                    value={apiKey}
-                    onChange={(e) => {
-                      const newKey = e.target.value;
-                      setApiKey(newKey);
-                      // Auto-detect provider
-                      if (newKey.startsWith('sk-ant-')) handleProviderChange('anthropic');
-                      else if (newKey.startsWith('sk-or-')) handleProviderChange('openrouter');
-                      else if (newKey.startsWith('sk-proj-')) handleProviderChange('openai');
-                    }}
-                    placeholder="sk-..."
-                    disabled={isLoading}
-                    className="modal-input"
-                    style={{ paddingRight: '40px' }}
-                  />
-                  <PanelIconButton
-                    icon={showKey ? EyeOff : Eye}
-                    size={16}
-                    onClick={() => setShowKey(!showKey)}
-                    disabled={isLoading}
-                    title={showKey ? 'Hide key' : 'Show key'}
-                    style={{ position: 'absolute', right: '6px' }}
-                  />
-                </div>
-              ) : (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', color: theme.canvas.textSecondary }}>
-                  Using existing key
-                  <PanelIconButton
-                    icon={Pencil}
-                    size={13}
-                    label="Edit"
-                    labelFontSize={11}
-                    variant="outline"
-                    onClick={() => { setAllowKeyEdit(true); setShowKey(false); }}
-                    style={{ padding: '4px 12px' }}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Local API Key (Optional) */}
-          {provider === 'local' && (
-            <div className="settings-row">
-              <div className="settings-row-label">
-                API Key
-                <div className="settings-row-description">Optional (leave empty if not needed)</div>
-                <div className="settings-row-description">{KEY_STORAGE_NOTE}</div>
-              </div>
-              <div className="settings-row-control" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                <input
-                  type={showKey ? 'text' : 'password'}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="Optional"
-                  disabled={isLoading}
-                  className="modal-input"
-                  style={{ paddingRight: '40px' }}
-                />
-                <PanelIconButton
-                  icon={showKey ? EyeOff : Eye}
-                  size={16}
-                  onClick={() => setShowKey(!showKey)}
-                  title={showKey ? 'Hide key' : 'Show key'}
-                  style={{ position: 'absolute', right: '6px' }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Error/Success Messages */}
-          {error && (
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '10px', backgroundColor: theme.alert.error.bg, color: theme.alert.error.text, border: `1px solid ${theme.alert.error.border}`, borderRadius: '6px', fontSize: '0.8rem', margin: '12px 0', overflow: 'hidden' }}>
-              <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-              <span style={{ wordBreak: 'break-word', overflowWrap: 'anywhere', minWidth: 0 }}>{error}</span>
-            </div>
-          )}
-
-          {success && (
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '10px', backgroundColor: theme.alert.success.bg, color: theme.alert.success.text, border: `1px solid ${theme.alert.success.border}`, borderRadius: '6px', fontSize: '0.8rem', margin: '12px 0', overflow: 'hidden' }}>
-              <CheckCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-              <span style={{ wordBreak: 'break-word', overflowWrap: 'anywhere', minWidth: 0 }}>{success}</span>
-            </div>
-          )}
-
-          {/* Save Button */}
-          <div className="settings-row" style={{ borderBottom: 'none', paddingTop: '20px' }}>
-            <div className="settings-row-label"></div>
-            {/* The section's one primary action, so it takes the solid variant
-                — the same weight the panel gives "New" in the universe list. */}
-            <PanelIconButton
-              icon={Save}
-              size={14}
-              label={isLoading ? 'Saving...' : isEditingExisting ? 'Save' : 'Store API Key'}
-              labelFontSize={12}
-              variant="solid"
-              onClick={handleSubmit}
-              disabled={isLoading || (!onDevice && !apiKey.trim() && !(isEditingExisting && !allowKeyEdit))}
-              style={{ padding: '8px 20px' }}
-            />
-          </div>
-        </div>
+              </SettingsButtons>
+            )}
+          />
+        </SettingsSection>
       )}
 
-      <hr className="settings-section-divider" />
+      {/* The configuration form. A local server's presets are a section of
+          their own in the middle of it, so the form splits around them. */}
+      {!existingKeyInfo && (provider === 'local' ? (
+        <>
+          <SettingsSection title="API Configuration">{formHead}</SettingsSection>
+          {localServer}
+          <SettingsSection>{formTail}</SettingsSection>
+        </>
+      ) : (
+        <SettingsSection title="API Configuration">
+          {formHead}
+          {formTail}
+        </SettingsSection>
+      ))}
 
-      {/* Wizard Behavior */}
-      <div className="settings-section-subtitle">Wizard Behavior</div>
-
-      {/* The description is what keeps these two apart, and a MaroonSlider has
-          no room for one — so the name and description sit in an attached row
-          above the track, the way Label Ring does in Connections. */}
-      <div className="settings-row settings-row--attached">
-        <div className="settings-row-label">
-          Local Model Iterations
-          <div className="settings-row-description">Max tool calls per turn for local/small models. 0 = max (capped at 300)</div>
-        </div>
-      </div>
-      <div className="settings-slider-row settings-slider-row--unlabeled">
-        <MaroonSlider
-          ariaLabel="Local Model Iterations"
-          value={maxIterationsLocal}
-          min={0}
-          max={500}
-          step={1}
-          displayValue={maxIterationsLocal === 0 ? '∞' : maxIterationsLocal}
-          onChange={(v) => { setMaxIterationsLocal(v); localStorage.setItem('rs.wizard.maxIterationsLocal', v); }}
+      <SettingsSection title="Wizard Behavior">
+        {/* The description is what keeps these two apart, and a MaroonSlider has
+            no room for one — so the name and description sit in the row and the
+            bar sits under it, the way Label Ring does in Connections. */}
+        <SettingsRow
+          title="Local Model Iterations"
+          description="Max tool calls per turn for local/small models. 0 = max (capped at 300)"
+          slider={{
+            value: maxIterationsLocal,
+            min: 0,
+            max: 500,
+            step: 1,
+            displayValue: maxIterationsLocal === 0 ? '∞' : maxIterationsLocal,
+            onChange: (v) => { setMaxIterationsLocal(v); localStorage.setItem('rs.wizard.maxIterationsLocal', v); }
+          }}
         />
-      </div>
-
-      <div className="settings-row settings-row--attached">
-        <div className="settings-row-label">
-          Cloud Model Iterations
-          <div className="settings-row-description">Max tool calls per turn for cloud models. 0 = max (capped at 100)</div>
-        </div>
-      </div>
-      <div className="settings-slider-row settings-slider-row--unlabeled">
-        <MaroonSlider
-          ariaLabel="Cloud Model Iterations"
-          value={maxIterationsCloud}
-          min={0}
-          max={200}
-          step={1}
-          displayValue={maxIterationsCloud === 0 ? '∞' : maxIterationsCloud}
-          onChange={(v) => { setMaxIterationsCloud(v); localStorage.setItem('rs.wizard.maxIterationsCloud', v); }}
+        <SettingsRow
+          title="Cloud Model Iterations"
+          description="Max tool calls per turn for cloud models. 0 = max (capped at 100)"
+          slider={{
+            value: maxIterationsCloud,
+            min: 0,
+            max: 200,
+            step: 1,
+            displayValue: maxIterationsCloud === 0 ? '∞' : maxIterationsCloud,
+            onChange: (v) => { setMaxIterationsCloud(v); localStorage.setItem('rs.wizard.maxIterationsCloud', v); }
+          }}
         />
-      </div>
-
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Wizard mode
-          <div className="settings-row-description">
-            Plan Based ends a turn when every plan step is settled. Goal Based makes the Wizard
-            declare what it is after and what would satisfy it before building, and ends on a verdict.
-          </div>
-        </div>
-        <div className="settings-option-group">
-          {WIZARD_MODE_OPTIONS.map(opt => (
-            <PanelIconButton
-              key={opt.value}
-              label={opt.label}
-              labelFontSize={11}
-              variant="outline"
-              active={wizardMode === opt.value}
-              onClick={() => setWizardMode(opt.value)}
-              style={{ padding: '5px 12px' }}
+        <SettingsRow
+          title="Wizard mode"
+          description={(
+            <>
+              Plan Based ends a turn when every plan step is settled. Goal Based makes the Wizard
+              declare what it is after and what would satisfy it before building, and ends on a verdict.
+            </>
+          )}
+          control={<OptionGroup options={WIZARD_MODE_OPTIONS} value={wizardMode} onChange={setWizardMode} />}
+        />
+        <SettingsRow
+          title="Ask The Wizard"
+          description="Where an ask lands by default. The picker remembers whichever you chose last."
+          control={(
+            <OptionGroup
+              stacked
+              options={WIZARD_DESTINATION_OPTIONS}
+              value={wizardDestination}
+              onChange={handleWizardDestinationChange}
             />
-          ))}
-        </div>
-      </div>
-
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Ask The Wizard
-          <div className="settings-row-description">
-            Where an ask lands by default. The picker remembers whichever you chose last.
-          </div>
-        </div>
-        <div className="settings-option-group settings-option-group--stacked">
-          {WIZARD_DESTINATION_OPTIONS.map(opt => (
-            <PanelIconButton
-              key={opt.value}
-              label={opt.label}
-              labelFontSize={11}
-              variant="outline"
-              active={wizardDestination === opt.value}
-              onClick={() => handleWizardDestinationChange(opt.value)}
-              style={{ padding: '5px 12px' }}
-            />
-          ))}
-        </div>
-      </div>
-    </div>
+          )}
+        />
+      </SettingsSection>
+    </SettingsPage>
   );
 };
 
