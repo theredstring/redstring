@@ -150,42 +150,10 @@
 
 /* ========== Rows ========== */
 
-.settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--rs-modal-hairline);
-}
-
-.settings-row:last-child {
-  border-bottom: none;
-}
-
-/* Header row that owns the bar directly beneath it — no divider line between them */
-.settings-row--attached {
-  border-bottom: none;
-  padding-bottom: 2px;
-}
-
-/* Slider rows draw no hairline, so a row that follows one has no line above it.
-   This puts the row-weight line back on top where the seam needs one. */
-.settings-row--ruled {
-  border-top: 1px solid var(--rs-modal-hairline);
-}
-
-.settings-row--attached + .settings-slider-row {
-  padding-top: 2px;
-}
-
-/* A slider that names itself only to screen readers has no label line above its
-   track, so it sits ~23px higher than every other slider in the modal (a 14px
-   label plus the 6px .maroon-slider gap). Pad that back so the track lands where
-   a labeled slider's track does. */
-.settings-row--attached + .settings-slider-row--unlabeled {
-  padding-top: 22px;
-}
+/* How rows, sliders, sections and the lines between them are laid out lives in
+   settings/SettingsLayout.css, next to the components that make them. What is
+   left here is how their text and controls look, which the sheets outside
+   Settings (Help's What's New, the force-sim tuner) share. */
 
 .settings-row-label {
   font-size: 0.85rem;
@@ -196,15 +164,6 @@
      keeps a control from being crushed — but without a break rule the text
      doesn't shrink with the box, it spills out sideways under the control. */
   overflow-wrap: break-word;
-}
-
-/* A wrapper standing in for a field: a range plus its readout, a select plus a
-   Refresh button, an input plus the eye toggle that has to be positioned over
-   it. It claims the same share of the row a bare .modal-input would, and stacks
-   at the same width. */
-.settings-row-control {
-  flex: 1 1 0;
-  min-width: 0;
 }
 
 .settings-row-description {
@@ -292,14 +251,6 @@
 
 /* ========== Sliders ========== */
 
-.settings-slider-row {
-  padding: 8px 0 12px 0;
-}
-
-.settings-slider-row .maroon-slider {
-  width: 100%;
-}
-
 .settings-modal-content .maroon-slider {
   color: var(--rs-modal-text);
 }
@@ -315,33 +266,7 @@
   font-weight: bold;
 }
 
-/* ========== Section structure ========== */
-
-.settings-section-divider {
-  margin: 16px 0 12px 0;
-  border: none;
-  border-top: 1px solid var(--rs-modal-hairline);
-}
-
-/*
- * A row's hairline and a section divider are the same 1px line, so a section
- * that ends on a row rather than a slider drew both — the doubled rule above
- * Zoom and Keyboard in Input. Handled here rather than by hand at each seam,
- * so it can't come back the next time a row lands last in a section.
- *
- * The divider is the line that means something, so the row stands down and the
- * divider keeps its symmetric margins.
- */
-.settings-row:has(+ .settings-section-divider) {
-  border-bottom: none;
-}
-
-/* Without :has(), the divider stands down instead. One line either way. */
-@supports not selector(:has(*)) {
-  .settings-row + .settings-section-divider {
-    border-top: none;
-  }
-}
+/* ========== Section titles ========== */
 
 .settings-section-subtitle {
   font-size: 0.8rem;
@@ -404,56 +329,6 @@ select.modal-input {
 select.modal-input option {
   background: var(--rs-modal-surface);
   color: var(--rs-modal-text);
-}
-
-/* A field that sits directly opposite a label shares the row with it rather
-   than taking `width: 100%`, which makes its flex base the whole row and
-   crushes the label into a narrow wrapping column. Basis 0 on both sides is
-   what splits them evenly. Only direct children: a field wrapped in a
-   positioning div (the API key's eye button needs one) fills that wrapper
-   instead, and the wrapper sizes to its content. */
-.settings-row > .modal-input {
-  width: auto;
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-/* ========== Narrow width ========== */
-
-/*
- * A settings row is a label beside its control, and on a phone there isn't
- * room for both. The content column is ~326px at a 390px viewport; halving it
- * leaves a label and its description about 160px, and the controls that carry a
- * floor — a range input's intrinsic width, the stacked option group's 170px —
- * take more than their half and leave the label even less. Below its
- * min-content the label's text spills sideways under the control, which is what
- * made some of them unreadable.
- *
- * So below this width the control drops to its own line at full width and the
- * label gets the whole row above it. Toggles and single pills are deliberately
- * left inline: they are narrow enough to sit beside a label at any size, and
- * moving them away from what they toggle costs more than it gains.
- *
- * The breakpoint is where the content column crosses ~450px, not where the JS
- * switches to the compact layout (768px) — at 768 the modal is 600px wide and
- * actually has MORE room than the 750px desktop modal minus its sidebar.
- */
-@media (max-width: 520px) {
-  .settings-row {
-    flex-wrap: wrap;
-  }
-
-  .settings-row > .modal-input,
-  .settings-row > .settings-row-control,
-  .settings-modal-content .settings-option-group {
-    flex-basis: 100%;
-    max-width: 100%;
-  }
-
-  /* On its own line it no longer has to reserve width against a neighbour. */
-  .settings-modal-content .settings-option-group--stacked {
-    min-width: 0;
-  }
 }
 
 /* ========== Pill buttons ========== */

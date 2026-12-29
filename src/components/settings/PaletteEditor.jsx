@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import PanelIconButton from '../shared/PanelIconButton.jsx';
+import { SettingsRow, SettingsBlock, SettingsButton, SettingsButtons, OptionGroup } from './SettingsLayout.jsx';
 import { PALETTES } from '../../ai/palettes.js';
 import { getTextColor } from '../../utils/colorUtils.js';
 import { getStorageKey } from '../../utils/storageUtils.js';
@@ -232,78 +233,50 @@ const PaletteEditor = () => {
   };
 
   return (
-    <div>
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Draft Palettes
-          <div className="settings-row-description">
-            {changedCount === 0
-              ? 'Edit any color to preview how names read on it. Nothing here changes the app.'
-              : `${changedCount} color${changedCount === 1 ? '' : 's'} changed from the source.`}
-          </div>
-        </div>
-        <div className="settings-option-group">
-          <PanelIconButton
-            label={copied ? 'Copied' : 'Copy JSON'}
-            labelFontSize={11}
-            variant="outline"
-            onClick={copyJson}
-            style={{ padding: '5px 12px' }}
-          />
-          <PanelIconButton
-            label="Reset All"
-            labelFontSize={11}
-            variant="outline"
-            onClick={() => setDraft(clonePalettes(PALETTES))}
-            style={{ padding: '5px 12px' }}
-          />
-        </div>
-      </div>
+    <>
+      <SettingsRow
+        title="Draft Palettes"
+        description={changedCount === 0
+          ? 'Edit any color to preview how names read on it. Nothing here changes the app.'
+          : `${changedCount} color${changedCount === 1 ? '' : 's'} changed from the source.`}
+        control={(
+          <SettingsButtons>
+            <SettingsButton label={copied ? 'Copied' : 'Copy JSON'} onClick={copyJson} style={{ flexShrink: undefined }} />
+            <SettingsButton label="Reset All" onClick={() => setDraft(clonePalettes(PALETTES))} style={{ flexShrink: undefined }} />
+          </SettingsButtons>
+        )}
+      />
 
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Sample Name
-          <div className="settings-row-description">Shown on every swatch in place of the color's name</div>
-        </div>
-        <input
-          type="text"
-          value={sampleText}
-          onChange={(e) => setSampleText(e.target.value)}
-          placeholder="Color name"
-          style={{
-            width: 160,
-            fontSize: 13,
-            padding: '5px 8px',
-            borderRadius: 6,
-            border: '1px solid var(--rs-modal-border)',
-            background: 'var(--rs-modal-sunken)',
-            color: 'var(--rs-modal-text)'
-          }}
-        />
-      </div>
+      <SettingsRow
+        title="Sample Name"
+        description="Shown on every swatch in place of the color's name"
+        control={(
+          <input
+            type="text"
+            value={sampleText}
+            onChange={(e) => setSampleText(e.target.value)}
+            placeholder="Color name"
+            style={{
+              width: 160,
+              fontSize: 13,
+              padding: '5px 8px',
+              borderRadius: 6,
+              border: '1px solid var(--rs-modal-border)',
+              background: 'var(--rs-modal-sunken)',
+              color: 'var(--rs-modal-text)'
+            }}
+          />
+        )}
+      />
 
-      <div className="settings-row">
-        <div className="settings-row-label">
-          Canvas
-          <div className="settings-row-description">The background each swatch is previewed on</div>
-        </div>
-        <div className="settings-option-group">
-          {CANVAS_MODES.map(opt => (
-            <PanelIconButton
-              key={opt.value}
-              label={opt.label}
-              labelFontSize={11}
-              variant="outline"
-              active={canvasMode === opt.value}
-              onClick={() => setCanvasMode(opt.value)}
-              style={{ padding: '5px 12px' }}
-            />
-          ))}
-        </div>
-      </div>
+      <SettingsRow
+        title="Canvas"
+        description="The background each swatch is previewed on"
+        control={<OptionGroup options={CANVAS_MODES} value={canvasMode} onChange={setCanvasMode} />}
+      />
 
       {Object.entries(draft).map(([paletteKey, palette]) => (
-        <div key={paletteKey} style={{ padding: '12px 0', borderBottom: '1px solid var(--rs-modal-hairline)' }}>
+        <SettingsBlock key={paletteKey}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
             <div className="settings-row-label" style={{ flex: 'none' }}>
               {palette.name}
@@ -330,9 +303,9 @@ const PaletteEditor = () => {
               />
             ))}
           </div>
-        </div>
+        </SettingsBlock>
       ))}
-    </div>
+    </>
   );
 };
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import PanelIconButton from '../shared/PanelIconButton.jsx';
+import { SettingsPage, SettingsSection, SettingsRow, SettingsNote, SettingsButton, SettingsButtons } from './SettingsLayout.jsx';
 import ActionRow from './ActionRow.jsx';
 import useAccountStore from '../../services/accounts/accountStore.js';
 import { accountsEnabled } from '../../services/accounts/accountsConfig.js';
@@ -25,25 +25,7 @@ import { attachCloud, pushCloudNow, openCloudUniverse } from '../../services/acc
  */
 
 const button = (label, onClick, { disabled = false, active = false } = {}) => (
-  <PanelIconButton
-    label={label}
-    labelFontSize={11}
-    variant="outline"
-    active={active}
-    disabled={disabled}
-    onClick={onClick}
-    style={{ padding: '5px 12px', flexShrink: 0 }}
-  />
-);
-
-const Row = ({ title, description, children }) => (
-  <div className="settings-row">
-    <div className="settings-row-label">
-      {title}
-      {description && <div className="settings-row-description">{description}</div>}
-    </div>
-    {children}
-  </div>
+  <SettingsButton label={label} active={active} disabled={disabled} onClick={onClick} />
 );
 
 const errorText = (error) => {
@@ -69,24 +51,26 @@ const errorText = (error) => {
 
 const SignedOut = ({ providers, plans, onError }) => (
   <>
-    <div className="settings-section-subtitle">Sign in</div>
-    <div className="settings-row-description" style={{ marginBottom: 10 }}>
-      An account is optional. It keeps universes in Redstring Cloud so they follow you to every device.
-      Without one, everything works as it does now.
-    </div>
-    {providers.map((provider) => (
-      <Row key={provider} title={`Continue with ${PROVIDER_NAMES[provider]}`}>
-        {button('Sign in', () => startSignIn(provider, { from: 'settings' }).catch(onError))}
-      </Row>
-    ))}
-    {providers.length === 0 && (
-      <div className="settings-row-description">Sign-in isn't available on this server yet.</div>
-    )}
-    <hr className="settings-section-divider" />
-    <div className="settings-section-subtitle">Plans</div>
-    {plans.map((plan) => (
-      <Row key={plan.id} title={planTitle(plan)} description={[planSummary(plan), planExtra(plan)].filter(Boolean).join('. ')} />
-    ))}
+    <SettingsSection
+      title="Sign in"
+      description="An account is optional. It keeps universes in Redstring Cloud so they follow you to every device. Without one, everything works as it does now."
+    >
+      {providers.map((provider) => (
+        <SettingsRow
+          key={provider}
+          title={`Continue with ${PROVIDER_NAMES[provider]}`}
+          control={button('Sign in', () => startSignIn(provider, { from: 'settings' }).catch(onError))}
+        />
+      ))}
+      {providers.length === 0 && (
+        <SettingsNote>Sign-in isn't available on this server yet.</SettingsNote>
+      )}
+    </SettingsSection>
+    <SettingsSection title="Plans">
+      {plans.map((plan) => (
+        <SettingsRow key={plan.id} title={planTitle(plan)} description={[planSummary(plan), planExtra(plan)].filter(Boolean).join('. ')} />
+      ))}
+    </SettingsSection>
   </>
 );
 
@@ -132,12 +116,14 @@ const AccountSection = () => {
 
   if (!enabled) {
     return (
-      <div>
-        <div className="settings-row-description">
-          Redstring accounts aren't set up in this build. You don't need one: universes stay on this device
-          or in your own Git repository, exactly as before.
-        </div>
-      </div>
+      <SettingsPage>
+        <SettingsSection>
+          <SettingsNote>
+            Redstring accounts aren't set up in this build. You don't need one: universes stay on this device
+            or in your own Git repository, exactly as before.
+          </SettingsNote>
+        </SettingsSection>
+      </SettingsPage>
     );
   }
 
@@ -146,26 +132,29 @@ const AccountSection = () => {
   const banner = error || notice?.text;
   const bannerIsError = !!error || notice?.type === 'error';
 
+  // What the last action said, at the top of the page as an item of its own.
   const bannerEl = banner && (
-    <div
-      role={bannerIsError ? 'alert' : 'status'}
-      className="settings-row-description"
-      style={{ marginBottom: 10, color: bannerIsError ? '#b3261e' : undefined }}
-    >
-      {banner}
-    </div>
+    <SettingsSection>
+      <SettingsNote tone={bannerIsError ? 'error' : undefined} role={bannerIsError ? 'alert' : 'status'}>
+        {banner}
+      </SettingsNote>
+    </SettingsSection>
   );
 
   if (status === 'idle' || (status === 'loading' && !me)) {
-    return <div className="settings-row-description">Checking your account…</div>;
+    return (
+      <SettingsPage>
+        <SettingsSection><SettingsNote>Checking your account…</SettingsNote></SettingsSection>
+      </SettingsPage>
+    );
   }
 
   if (status !== 'signed-in' || !me) {
     return (
-      <div>
+      <SettingsPage>
         {bannerEl}
         <SignedOut providers={providers} plans={plans} onError={onError} />
-      </div>
+      </SettingsPage>
     );
   }
 
@@ -197,98 +186,104 @@ const AccountSection = () => {
     : null;
 
   return (
-    <div>
+    <SettingsPage>
       {bannerEl}
-      <Row title={user.name || user.email || 'Signed in'} description={user.email && user.name ? user.email : null}>
-        {button('Refresh', () => run('refresh', refreshAccount), { disabled: !!busy })}
-      </Row>
+      <SettingsSection>
+        <SettingsRow
+          title={user.name || user.email || 'Signed in'}
+          description={user.email && user.name ? user.email : null}
+          control={button('Refresh', () => run('refresh', refreshAccount), { disabled: !!busy })}
+        />
+      </SettingsSection>
 
-      <hr className="settings-section-divider" />
-      <div className="settings-section-subtitle">Plan</div>
-      <Row
-        title={`${plan.name}${plan.status === 'past_due' ? ' (payment due)' : ''}`}
-        description={`${formatBytes(usage.bytes) || '0 MB'} of ${formatLimit(plan.max_bytes)} used · ${usage.universes} ${usage.universes === 1 ? 'universe' : 'universes'}${plan.max_universes != null ? ` of ${plan.max_universes}` : ''}${plan.renews_at ? ` · renews ${new Date(plan.renews_at).toLocaleDateString()}` : ''}`}
-      >
-        {plan.has_billing_account && config?.billing && button('Manage billing', () => run('portal', openBillingPortal), { disabled: !!busy })}
-      </Row>
-      {overLimit && (
-        <div role="alert" className="settings-row-description" style={{ marginBottom: 10 }}>
-          You're over this plan's limits. Your cloud universes can still be downloaded, but uploads are paused until
-          you free up space or upgrade.
-        </div>
-      )}
-      {canBuy && plans.filter((p) => p.id !== 'free').map((p) => (
-        <Row key={p.id} title={planTitle(p)} description={[planSummary(p), planExtra(p)].filter(Boolean).join('. ')}>
-          {button(p.for_sale ? `Get ${p.name}` : 'Not yet', () => run(`buy-${p.id}`, () => startCheckout(p.id)), { disabled: !p.for_sale || !!busy })}
-        </Row>
-      ))}
+      <SettingsSection title="Plan">
+        <SettingsRow
+          title={`${plan.name}${plan.status === 'past_due' ? ' (payment due)' : ''}`}
+          description={`${formatBytes(usage.bytes) || '0 MB'} of ${formatLimit(plan.max_bytes)} used · ${usage.universes} ${usage.universes === 1 ? 'universe' : 'universes'}${plan.max_universes != null ? ` of ${plan.max_universes}` : ''}${plan.renews_at ? ` · renews ${new Date(plan.renews_at).toLocaleDateString()}` : ''}`}
+          control={plan.has_billing_account && config?.billing && button('Manage billing', () => run('portal', openBillingPortal), { disabled: !!busy })}
+        />
+        {overLimit && (
+          <SettingsNote tone="error">
+            You're over this plan's limits. Your cloud universes can still be downloaded, but uploads are paused until
+            you free up space or upgrade.
+          </SettingsNote>
+        )}
+        {canBuy && plans.filter((p) => p.id !== 'free').map((p) => (
+          <SettingsRow
+            key={p.id}
+            title={planTitle(p)}
+            description={[planSummary(p), planExtra(p)].filter(Boolean).join('. ')}
+            control={button(p.for_sale ? `Get ${p.name}` : 'Not yet', () => run(`buy-${p.id}`, () => startCheckout(p.id)), { disabled: !p.for_sale || !!busy })}
+          />
+        ))}
+      </SettingsSection>
 
-      <hr className="settings-section-divider" />
-      <div className="settings-section-subtitle">Redstring Cloud</div>
-      <Row
-        title={activeCloud ? 'The open universe saves to the cloud' : 'Save the open universe to the cloud'}
-        description={!activeUniverse
-          ? 'Open a universe first.'
-          : replaceName
-            ? `“${replaceName}” in your cloud uses the same spot. Press Replace to save over it.`
-            : activeCloud
-              ? `“${activeUniverse.name || activeUniverse.slug}” keeps a copy in your cloud as you work.`
-              : `Keeps a copy of “${activeUniverse.name || activeUniverse.slug}” in your cloud as you work.`}
-      >
-        {button(busy === 'upload' ? 'Saving…' : replaceName ? 'Replace' : activeCloud ? 'Save now' : 'Save to cloud', uploadActive, { disabled: !activeUniverse || !!busy })}
-      </Row>
-      {cloud && cloud.length === 0 && (
-        <div className="settings-row-description">Nothing in the cloud yet.</div>
-      )}
-      {cloud && cloud.map((u) => (
-        <div className="settings-row" key={u.slug} data-cloud-universe={u.slug}>
-          <div className="settings-row-label">
-            {u.name || u.slug}
-            <div className="settings-row-description">{formatBytes(u.size_bytes)} · updated {new Date(u.updated_at).toLocaleString()}</div>
-          </div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            {button('Open', () => run(`open-${u.slug}`, () => openCloudUniverse(universeBackend, u.slug, u.name || u.slug)), { disabled: !!busy })}
-            {button(busy === `del-${u.slug}` ? 'Deleting…' : 'Delete', () => run(`del-${u.slug}`, async () => {
-              await deleteCloudCopy(u.slug);
-              loadCloud();
-            }), { disabled: !!busy })}
-          </div>
-        </div>
-      ))}
+      <SettingsSection title="Redstring Cloud">
+        <SettingsRow
+          title={activeCloud ? 'The open universe saves to the cloud' : 'Save the open universe to the cloud'}
+          description={!activeUniverse
+            ? 'Open a universe first.'
+            : replaceName
+              ? `“${replaceName}” in your cloud uses the same spot. Press Replace to save over it.`
+              : activeCloud
+                ? `“${activeUniverse.name || activeUniverse.slug}” keeps a copy in your cloud as you work.`
+                : `Keeps a copy of “${activeUniverse.name || activeUniverse.slug}” in your cloud as you work.`}
+          control={button(busy === 'upload' ? 'Saving…' : replaceName ? 'Replace' : activeCloud ? 'Save now' : 'Save to cloud', uploadActive, { disabled: !activeUniverse || !!busy })}
+        />
+        {cloud && cloud.length === 0 && (
+          <SettingsNote>Nothing in the cloud yet.</SettingsNote>
+        )}
+        {cloud && cloud.map((u) => (
+          <SettingsRow
+            key={u.slug}
+            data-cloud-universe={u.slug}
+            title={u.name || u.slug}
+            description={`${formatBytes(u.size_bytes)} · updated ${new Date(u.updated_at).toLocaleString()}`}
+            control={(
+              <SettingsButtons>
+                {button('Open', () => run(`open-${u.slug}`, () => openCloudUniverse(universeBackend, u.slug, u.name || u.slug)), { disabled: !!busy })}
+                {button(busy === `del-${u.slug}` ? 'Deleting…' : 'Delete', () => run(`del-${u.slug}`, async () => {
+                  await deleteCloudCopy(u.slug);
+                  loadCloud();
+                }), { disabled: !!busy })}
+              </SettingsButtons>
+            )}
+          />
+        ))}
+      </SettingsSection>
 
-      <hr className="settings-section-divider" />
-      <div className="settings-section-subtitle">Sign-in methods</div>
-      {providers.map((provider) => (
-        <Row
-          key={provider}
-          title={PROVIDER_NAMES[provider]}
-          description={linked.has(provider)
-            ? (identities.find((i) => i.provider === provider)?.login || identities.find((i) => i.provider === provider)?.email || 'Linked')
-            : 'Not linked'}
-        >
-          {linked.has(provider)
-            ? button('Unlink', () => run(`unlink-${provider}`, () => unlinkProvider(provider)), { disabled: !!busy || linked.size < 2 })
-            : button('Link', () => run(`link-${provider}`, () => linkProvider(provider)), { disabled: !!busy })}
-        </Row>
-      ))}
-      <div className="settings-row-description" style={{ marginBottom: 10 }}>
-        Signing in with GitHub only shares your name and email. To save universes to a GitHub repository,
-        connect GitHub from the Universes panel.
-      </div>
+      <SettingsSection title="Sign-in methods">
+        {providers.map((provider) => (
+          <SettingsRow
+            key={provider}
+            title={PROVIDER_NAMES[provider]}
+            description={linked.has(provider)
+              ? (identities.find((i) => i.provider === provider)?.login || identities.find((i) => i.provider === provider)?.email || 'Linked')
+              : 'Not linked'}
+            control={linked.has(provider)
+              ? button('Unlink', () => run(`unlink-${provider}`, () => unlinkProvider(provider)), { disabled: !!busy || linked.size < 2 })
+              : button('Link', () => run(`link-${provider}`, () => linkProvider(provider)), { disabled: !!busy })}
+          />
+        ))}
+        <SettingsNote>
+          Signing in with GitHub only shares your name and email. To save universes to a GitHub repository,
+          connect GitHub from the Universes panel.
+        </SettingsNote>
+      </SettingsSection>
 
-      <hr className="settings-section-divider" />
-      <div className="settings-section-subtitle">Signing out</div>
-      <ActionRow title="Sign out" description="On this device only." actionLabel="Sign out" busy={busy === 'signout'} onClick={() => run('signout', () => signOut())} />
-      <ActionRow title="Sign out everywhere" description="Ends every session, on every device." actionLabel="Sign out all" confirmLabel="Sure?" busy={busy === 'signout-all'} onClick={() => run('signout-all', () => signOut({ everywhere: true }))} />
-      <ActionRow
-        title="Delete account"
-        description="Deletes your account and every universe in Redstring Cloud, and cancels any plan. Universes on this device or in Git aren't touched."
-        actionLabel="Delete"
-        confirmLabel="Delete forever?"
-        busy={busy === 'delete'}
-        onClick={() => run('delete', deleteAccount)}
-      />
-    </div>
+      <SettingsSection title="Signing out">
+        <ActionRow title="Sign out" description="On this device only." actionLabel="Sign out" busy={busy === 'signout'} onClick={() => run('signout', () => signOut())} />
+        <ActionRow title="Sign out everywhere" description="Ends every session, on every device." actionLabel="Sign out all" confirmLabel="Sure?" busy={busy === 'signout-all'} onClick={() => run('signout-all', () => signOut({ everywhere: true }))} />
+        <ActionRow
+          title="Delete account"
+          description="Deletes your account and every universe in Redstring Cloud, and cancels any plan. Universes on this device or in Git aren't touched."
+          actionLabel="Delete"
+          confirmLabel="Delete forever?"
+          busy={busy === 'delete'}
+          onClick={() => run('delete', deleteAccount)}
+        />
+      </SettingsSection>
+    </SettingsPage>
   );
 };
 

@@ -1,0 +1,173 @@
+/**
+ * Settings layout: every space and every line on a Settings page is decided
+ * here, from the structure in SettingsLayout.jsx, and nowhere else.
+ *
+ * Three rules do all of it:
+ *
+ *   1. Items in a section are separated by one hairline. The line goes BETWEEN
+ *      items (`* + *`), so it does not matter what kind of item comes first or
+ *      last, and no item draws a line of its own.
+ *   2. Sections are separated by one rule, with the same space either side.
+ *   3. Anything that belongs to a row sits inside it, a fixed small gap under
+ *      its label, with no line between.
+ *
+ * The numbers are the tokens below. Change one and every page moves together.
+ */
+
+.settings-page {
+  /* Space above and below the content of every item. */
+  --rs-settings-item-y: 10px;
+  /* Space either side of the rule between two sections. */
+  --rs-settings-section-gap: 16px;
+  /* From a section title (or its intro) to its first item. */
+  --rs-settings-title-gap: 8px;
+  /* From a row to what it holds under it: its slider, its result. */
+  --rs-settings-below-gap: 4px;
+  /* Between the items of a group. */
+  --rs-settings-group-gap: 12px;
+  /* Between a label and its control. */
+  --rs-settings-control-gap: 12px;
+  /* The one line weight, for items and sections alike. */
+  --rs-settings-line: 1px solid var(--rs-modal-hairline);
+}
+
+/* ========== Sections ========== */
+
+.settings-section + .settings-section {
+  margin-top: var(--rs-settings-section-gap);
+  padding-top: var(--rs-settings-section-gap);
+  border-top: var(--rs-settings-line);
+}
+
+/* The title's own margins (ModalChrome.css, for the sheets outside Settings)
+   are replaced here: the section owns the space above it. */
+.settings-section > .settings-section-subtitle {
+  margin: 0 0 var(--rs-settings-title-gap) 0;
+}
+
+.settings-section-intro {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--rs-modal-text-muted);
+  margin: 0 0 var(--rs-settings-title-gap) 0;
+}
+
+/* Rule 1: one hairline between items, whatever they are. */
+.settings-section-body > * + * {
+  border-top: var(--rs-settings-line);
+}
+
+/* ========== Items ========== */
+
+.settings-row,
+.settings-slider-row,
+.settings-note,
+.settings-block,
+.settings-group {
+  padding: var(--rs-settings-item-y) 0;
+  margin: 0;
+}
+
+.settings-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rs-settings-control-gap);
+}
+
+/* Rule 3: what a row holds sits under it, with no line between. */
+.settings-row-below {
+  padding-top: var(--rs-settings-below-gap);
+}
+
+.settings-slider-row .maroon-slider,
+.settings-row-below > .maroon-slider {
+  width: 100%;
+}
+
+.settings-slider-row > .settings-row-description {
+  margin-top: var(--rs-settings-below-gap);
+}
+
+.settings-note {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--rs-modal-text-muted);
+}
+
+.settings-note--error {
+  color: #b3261e;
+}
+
+.modal-dark .settings-note--error {
+  color: #f2b8b5;
+}
+
+/* A group is one item: its members draw no lines and keep one gap between
+   them, and their own padding gives way to the group's. */
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rs-settings-group-gap);
+}
+
+.settings-group > * {
+  padding-top: 0;
+  padding-bottom: 0;
+  border-top: none;
+}
+
+/* A field opposite a label shares the row with it rather than taking
+   `width: 100%`, which makes its flex base the whole row and crushes the label
+   into a narrow wrapping column. Basis 0 on both sides is what splits them
+   evenly. A wrapper standing in for a field (.settings-row-control: a select
+   plus a Refresh button, an input plus its eye toggle) claims the same share. */
+.settings-row-main > .modal-input,
+.settings-row-main > .settings-row-control {
+  width: auto;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* Buttons that aren't opposite a label start at the left. */
+.settings-modal-content .settings-option-group.settings-option-group--start {
+  justify-content: flex-start;
+}
+
+/* ========== Narrow width ========== */
+
+/*
+ * A settings row is a label beside its control, and on a phone there isn't
+ * room for both. The content column is ~326px at a 390px viewport; halving it
+ * leaves a label and its description about 160px, and the controls that carry a
+ * floor — a range input's intrinsic width, the stacked option group's 170px —
+ * take more than their half and leave the label even less. Below its
+ * min-content the label's text spills sideways under the control, which is what
+ * made some of them unreadable.
+ *
+ * So below this width the control drops to its own line at full width and the
+ * label gets the whole row above it. Toggles and single pills are deliberately
+ * left inline: they are narrow enough to sit beside a label at any size, and
+ * moving them away from what they toggle costs more than it gains.
+ *
+ * The breakpoint is where the content column crosses ~450px, not where the JS
+ * switches to the compact layout (768px) — at 768 the modal is 600px wide and
+ * actually has MORE room than the 750px desktop modal minus its sidebar.
+ */
+@media (max-width: 520px) {
+  .settings-row-main {
+    flex-wrap: wrap;
+  }
+
+  .settings-row-main > .modal-input,
+  .settings-row-main > .settings-row-control,
+  .settings-modal-content .settings-row-main > .settings-option-group {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+
+  /* On its own line it no longer has to reserve width against a neighbour. */
+  .settings-modal-content .settings-option-group--stacked {
+    min-width: 0;
+  }
+}
