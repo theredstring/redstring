@@ -61,6 +61,7 @@ import {
   pickFile,
   pickSaveLocation,
   readFileBytes,
+  isSameFile,
   writeFile,
   fileExists,
   statFile,
@@ -68,6 +69,7 @@ import {
   getFileName
 } from '../utils/fileAccessAdapter.js';
 import { askConfirm, hasAppDialogHost } from '../components/shared/appDialogs.js';
+import { openUniverseFileOrSay } from './universeFileDrop.js';
 import { isVerbose } from '../utils/verboseLog.js';
 import {
   isCapacitor,
@@ -186,6 +188,22 @@ async function hashFileBytes(content) {
     return null;
   }
 }
+
+// How long one linked file gets to say whether it's the file being opened.
+const SAME_FILE_CHECK_MS = 2000;
+
+const universeFileNameOf = (handle) => (typeof handle === 'string'
+  ? handle.split(/[/\\]/).pop()
+  : handle?.name) || 'Opened.redstring';
+
+/** A universe's linked path when its handle hasn't been restored; only a full path says where. */
+const linkedPathOf = (universe) => {
+  if (!usesPathHandles()) return null;
+  const known = universe.localFile?.lastFilePath || universe.localFile?.path;
+  return typeof known === 'string' && (known.startsWith('/') || /^[A-Za-z]:[\\/]/.test(known) || known.startsWith('\\\\'))
+    ? known
+    : null;
+};
 
 function createLocalFileError(code, message) {
   const error = new Error(message);
@@ -1757,6 +1775,20 @@ class UniverseBackend {
         takeLink().catch((error) => umWarn('[UniverseBackend] Could not read the launch link:', error?.message || error));
       }
 
+      // Desktop: a .redstring double-clicked in Finder or Explorer, at launch
+      // or while running.
+      if (typeof window !== 'undefined' && window.electron?.openedFiles && !this.openedFilesRegistered) {
+        this.openedFilesRegistered = true;
+        const takeFiles = async () => {
+          const paths = await window.electron.openedFiles.take();
+          await Promise.all((paths || []).map((filePath) => openUniverseFileOrSay(this, filePath)));
+        };
+        window.electron.openedFiles.onAvailable(() => {
+          takeFiles().catch((error) => umWarn('[UniverseBackend] Could not take an opened file:', error?.message || error));
+        });
+        takeFiles().catch((error) => umWarn('[UniverseBackend] Could not read the launch file:', error?.message || error));
+      }
+
       // iOS: a .redstring opened from Files / Mail / AirDrop arrives as a URL
       // (cold launch or while running) and opens as a new universe. A shared
       // link arrives the same way, on both mobile platforms.
@@ -3205,40 +3237,10 @@ class UniverseBackend {
   }
 
   /**
-   * Switch active universe
+   * @private Before another universe takes over the store: save the one that's
+   * open, and cancel every save still holding its state.
    */
-  async switchActiveUniverse(slug, options = {}) {
-    if (!this.isInitialized) {
-      await this.initialize();
-    }
-
-    umLog(`[UniverseBackend] Switching to universe: ${slug}`);
-
-    const resolved = this.resolveUniverseEntry(slug);
-    if (!resolved) {
-      throw new Error(`Universe not found: ${slug}`);
-    }
-    const { key, universe } = resolved;
-
-    if (this.activeUniverseSlug === key) {
-      return { universe, storeState: null }; // Already active
-    }
-
-    // Your universes haven't been read on a page opened from a shared link.
-    // Going to one is an ordinary launch, with this universe as the active one.
-    if (this.bootVisit && !universe.readOnly) {
-      this.bootVisit = false;
-      this.activeUniverseSlug = key;
-      this.saveToStorage();
-      clearSharedLinkFromAddress();
-      window.location.reload();
-      return { universe, storeState: null };
-    }
-
-    // A read-only universe has nothing to save, and nothing to come back to.
-    const leavingReadOnly = this.getActiveUniverse()?.readOnly ? this.activeUniverseSlug : null;
-    if (leavingReadOnly) options = { ...options, saveCurrent: false };
-
+  async _leaveActiveUniverse(options = {}) {
     // Save current universe before switching (unless explicitly disabled)
     // Check if active universe actually exists before trying to save (it might have been deleted)
     if (options.saveCurrent !== false && this.activeUniverseSlug && this.universes.has(this.activeUniverseSlug)) {
@@ -3275,6 +3277,44 @@ class UniverseBackend {
     } catch (e) {
       umWarn('[UniverseBackend] Could not clear git autosave batch before switch:', e);
     }
+  }
+
+  /**
+   * Switch active universe
+   */
+  async switchActiveUniverse(slug, options = {}) {
+    if (!this.isInitialized) {
+      await this.initialize();
+    }
+
+    umLog(`[UniverseBackend] Switching to universe: ${slug}`);
+
+    const resolved = this.resolveUniverseEntry(slug);
+    if (!resolved) {
+      throw new Error(`Universe not found: ${slug}`);
+    }
+    const { key, universe } = resolved;
+
+    if (this.activeUniverseSlug === key) {
+      return { universe, storeState: null }; // Already active
+    }
+
+    // Your universes haven't been read on a page opened from a shared link.
+    // Going to one is an ordinary launch, with this universe as the active one.
+    if (this.bootVisit && !universe.readOnly) {
+      this.bootVisit = false;
+      this.activeUniverseSlug = key;
+      this.saveToStorage();
+      clearSharedLinkFromAddress();
+      window.location.reload();
+      return { universe, storeState: null };
+    }
+
+    // A read-only universe has nothing to save, and nothing to come back to.
+    const leavingReadOnly = this.getActiveUniverse()?.readOnly ? this.activeUniverseSlug : null;
+    if (leavingReadOnly) options = { ...options, saveCurrent: false };
+
+    await this._leaveActiveUniverse(options);
     // Release the outgoing universe's images: the Wikipedia thumbnails and the
     // uploaded originals cached for viewing. Nothing else frees them, so every
     // universe opened in a session stayed resident.
@@ -8499,6 +8539,8 @@ class UniverseBackend {
       throw new Error('Store operations not initialized');
     }
 
+    await this._leaveActiveUniverse(this.getActiveUniverse?.()?.readOnly ? { saveCurrent: false } : {});
+
     const name = String(fileName || '').replace(/\.redstring$/i, '').trim() || 'Opened universe';
     const created = await this.createUniverse(name, { enableGit: false, enableLocal: true });
     const slug = created?.slug;
@@ -8514,6 +8556,104 @@ class UniverseBackend {
 
     this.notifyStatus('success', `Opened ${fileName} as a new universe`);
     return { slug, nodeCount };
+  }
+
+  /**
+   * Open a .redstring file the person opened with the app: double-clicked, or
+   * dropped on the window. If a universe is already linked to that file, go to
+   * it. Otherwise it becomes a new universe linked to the file, so it saves back
+   * there, and comes in through the ordinary switch: whatever is open is saved
+   * first, and a load that fails leaves everything as it was. Opening writes
+   * nothing to the file.
+   *
+   * One at a time, in order, so several files opened together can't overlap.
+   *
+   * @param {string|FileSystemFileHandle} handle - Absolute path (desktop) or handle (browser).
+   * @returns {Promise<{ slug: string, created: boolean }>}
+   */
+  openUniverseFile(handle) {
+    const run = (this._universeFileOpens || Promise.resolve()).catch(() => {}).then(() => this._openUniverseFile(handle));
+    this._universeFileOpens = run;
+    return run;
+  }
+
+  /** @private */
+  async _openUniverseFile(handle) {
+    await this.initialize();
+
+    // An unloaded store has nothing in it to save, and saving it could only hurt.
+    const state = this.storeOperations?.getState?.();
+    const switchOptions = state?.isUniverseLoaded && !state?.isUniverseLoading ? {} : { saveCurrent: false };
+
+    const linkedSlug = await this._findUniverseLinkedToFile(handle);
+    if (linkedSlug) {
+      if (!this.fileHandles.get(linkedSlug)) {
+        await this.setFileHandle(linkedSlug, handle, { suppressNotification: true });
+      }
+      if (linkedSlug !== this.activeUniverseSlug) await this.switchActiveUniverse(linkedSlug, switchOptions);
+      return { slug: linkedSlug, created: false };
+    }
+
+    const fileName = universeFileNameOf(handle);
+    const bytes = await readFileBytes(handle);
+    if (!bytes || isBlankBytes(bytes)) throw new Error(`${fileName} is empty.`);
+    let parsed;
+    try {
+      parsed = await parseRedstringBytes(bytes);
+    } catch (error) {
+      throw new Error(`${fileName} is not a valid .redstring file: ${error.message}`);
+    }
+    // Linking is what lets autosave write here, so anything that isn't a
+    // universe stops now, before there is a universe to save over it.
+    const validation = validateFormatVersion(parsed);
+    if (!validation.valid) {
+      throw new Error(validation.tooNew
+        ? `${fileName} was made with a newer version of Redstring (${validation.version}). Update the app to open it.`
+        : (validation.error || `${fileName} is not a format this version can open.`));
+    }
+
+    const name = fileName.replace(/\.redstring$/i, '').trim() || 'Opened universe';
+    const slug = this.generateUniqueSlug(name);
+    this.universes.set(slug, this.safeNormalizeUniverse({
+      slug,
+      name,
+      sourceOfTruth: SOURCE_OF_TRUTH.LOCAL,
+      localFile: { enabled: true, path: typeof handle === 'string' ? handle : `${slug}.redstring` },
+      gitRepo: { enabled: false, linkedRepo: null, schemaPath: 'schema' }
+    }));
+    try {
+      await this.setFileHandle(slug, handle, { fileName, suppressNotification: true });
+      await this.switchActiveUniverse(slug, switchOptions);
+    } catch (error) {
+      this.universes.delete(slug);
+      this.fileHandles.delete(slug);
+      await removeFileHandleMetadata(slug).catch(() => {});
+      this.saveToStorage();
+      throw error;
+    }
+    return { slug, created: true };
+  }
+
+  /**
+   * @private The universe already linked to this file, the open one first. A
+   * file on a volume that isn't answering counts as a different file: it can't
+   * be the one that was just opened.
+   */
+  async _findUniverseLinkedToFile(handle) {
+    const linked = [...this.universes.values()]
+      .filter((universe) => universe.localFile?.enabled && !universe.readOnly)
+      .sort((a, b) => (b.slug === this.activeUniverseSlug) - (a.slug === this.activeUniverseSlug))
+      .map((universe) => ({ slug: universe.slug, file: this.fileHandles.get(universe.slug) || linkedPathOf(universe) }))
+      .filter(({ file }) => !!file);
+
+    const exact = linked.find(({ file }) => file === handle);
+    if (exact) return exact.slug;
+
+    const answers = await Promise.all(linked.map(({ file }) => Promise.race([
+      isSameFile(file, handle),
+      new Promise((resolve) => setTimeout(() => resolve(false), SAME_FILE_CHECK_MS))
+    ])));
+    return linked[answers.indexOf(true)]?.slug ?? null;
   }
 
   /**

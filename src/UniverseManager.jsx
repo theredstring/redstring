@@ -30,6 +30,7 @@ import useGraphStore from './store/graphStore.js';
 import { getStorageKey } from './utils/storageUtils.js';
 import { buildUniqueUniverseName } from './utils/universeNaming.js';
 import { useTheme } from './hooks/useTheme.js';
+import UniverseFileDropZone from './components/universe-manager/UniverseFileDropZone.jsx';
 
 const { log: __umNativeLog, warn: __umNativeWarn, error: __umNativeError } = console;
 const umLog = (...args) => __umNativeLog.call(console, '[UniverseManager]', ...args);
@@ -4031,6 +4032,8 @@ const UniverseManager = ({ variant = 'panel', onRequestClose }) => {
         ...variantStyles
       }}
     >
+      <UniverseFileDropZone />
+
       {variant === 'modal' && typeof onRequestClose === 'function' && (
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <PanelIconButton

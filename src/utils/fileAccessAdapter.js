@@ -317,6 +317,28 @@ export const statFile = async (fileHandleOrPath) => {
 };
 
 /**
+ * Whether two handles or paths name the same file on disk, however they spell
+ * it. Anything it can't tell (a path no longer allowed, a volume that's gone)
+ * is no.
+ * @param {FileHandle|string} a
+ * @param {FileHandle|string} b
+ * @returns {Promise<boolean>}
+ */
+export const isSameFile = async (a, b) => {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  try {
+    if (typeof a === 'string' && typeof b === 'string') {
+      return isElectron() && !!(await window.electron?.fileSystem?.isSameFile?.(a, b));
+    }
+    if (typeof a.isSameEntry === 'function' && typeof b === 'object') return await a.isSameEntry(b);
+  } catch {
+    // Unknown: not the same.
+  }
+  return false;
+};
+
+/**
  * Get a stable identifier for a file handle/path
  * Used for tracking which file is associated with which universe
  * @param {FileHandle|string} fileHandleOrPath - Browser: FileHandle, Electron: file path

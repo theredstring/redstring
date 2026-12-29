@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Set by main through webPreferences.additionalArguments: development builds,
 // and packaged builds started with REDSTRING_ENABLE_DEBUG_DOWNGRADE=1.
@@ -51,6 +51,16 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.on('shared-link:available', () => callback());
     }
   },
+  // .redstring files opened with the app: double-clicked (main holds them until
+  // taken) or dropped on the window. Takes a File, never a path: only a File from
+  // a real drop has one, so page script can't get a path approved through this.
+  openedFiles: {
+    take: () => ipcRenderer.invoke('opened-file:take'),
+    onAvailable: (callback) => {
+      ipcRenderer.on('opened-file:available', () => callback());
+    },
+    fromDrop: async (file) => ipcRenderer.invoke('opened-file:drop', webUtils.getPathForFile(file))
+  },
   // Platform check
   isElectron: true,
 
@@ -66,6 +76,7 @@ contextBridge.exposeInMainWorld('electron', {
     deleteFile: (filePath) => ipcRenderer.invoke('file:delete', filePath),
     fileExists: (filePath) => ipcRenderer.invoke('file:exists', filePath),
     statFile: (filePath) => ipcRenderer.invoke('file:stat', filePath),
+    isSameFile: (a, b) => ipcRenderer.invoke('file:isSameFile', a, b),
     folderExists: (folderPath) => ipcRenderer.invoke('file:folderExists', folderPath),
     getPathParent: (filePath) => ipcRenderer.invoke('file:getPathParent', filePath),
     mkdir: (folderPath) => ipcRenderer.invoke('file:mkdir', folderPath),

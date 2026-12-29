@@ -36,7 +36,8 @@ function createFakeElectron({ userData, documents, isPackaged = false, dialogRes
     getVersion: () => '0.15.3',
     whenReady: () => ready,
     isReady: () => true,
-    requestSingleInstanceLock: () => true,
+    focus: () => {},
+    requestSingleInstanceLock: (data) => { calls.singleInstanceData = data; return true; },
     setAsDefaultProtocolClient: (scheme) => { (calls.protocolClients ||= []).push(scheme); return true; },
     quit: () => { calls.quits = (calls.quits || 0) + 1; },
     exit: () => {}

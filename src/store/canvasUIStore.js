@@ -269,6 +269,8 @@ export function createCanvasUIDefaults() {
     // the imperative `leftPanelRef.setActiveView` calls (P2.05).
     /** @type {{ view: string, nonce: number }|null} */
     leftPanelViewRequest: null,
+    leftPanelActiveView: null, // what the left panel shows, for going back to it
+    universeFileDrag: false, // a file from outside is being dragged over the window
 
     // hover / vision aid (F-47 #11). Moved by P2.13.
     /** @type {object|null} */
@@ -674,6 +676,7 @@ const useCanvasUIStore = create((set, get) => ({
       : state
   )),
 
+  setUniverseFileDrag: fieldSetter(set, 'universeFileDrag'),
   openLeftPanelView: (view) => set((state) => ({
     leftPanelViewRequest: { view, nonce: (state.leftPanelViewRequest?.nonce ?? 0) + 1 },
   })),

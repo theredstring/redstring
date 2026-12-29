@@ -52,6 +52,16 @@
       "schemes": ["redstring"]
     }
   ],
+  "fileAssociations": [
+    {
+      "ext": "redstring",
+      "name": "Redstring Universe",
+      "description": "Redstring Universe",
+      "mimeType": "application/x-redstring",
+      "role": "Editor",
+      "rank": "Owner"
+    }
+  ],
   "mac": {
     "extraResources": [
       {

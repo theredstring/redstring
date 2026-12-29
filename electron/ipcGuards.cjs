@@ -48,9 +48,12 @@ function isWithin(root, target) {
 
 // ── User-approved paths ─────────────────────────────────────────
 // A path becomes readable/writable through file IPC only when main itself got
-// it back from a system open/save dialog (or from the one-time migration of
-// records the user picked under an older version). The renderer can never add
-// one: there is no IPC that calls approve(). Approvals persist in a file main
+// it back from a system open/save dialog, was handed a .redstring file the
+// person opened (double-click, or a drop, whose path the preload reads off the
+// File), or from the one-time migration of records the user picked under an
+// older version. Page script can never name one: the only IPC that leads to
+// approve() takes a dropped File's path, and only for a .redstring file
+// (electron/openedFile.cjs). Approvals persist in a file main
 // owns, outside every file-IPC root and outside the storage:* directory, so
 // neither file:write nor storage:setItem can plant one.
 //

@@ -1,6 +1,7 @@
 // @vitest-environment node
 // electron/main.cjs loaded against a fake `electron`, driving its real IPC
-// handlers: S-20 (approvals only from dialogs, persisted + one-time migration),
+// handlers: S-20 (approvals only from dialogs or files opened with the app,
+// persisted + one-time migration),
 // S-21 (store names), S-22 (openExternal), S-23 (trusted senders, navigation,
 // permissions), S-26 (utility process, app:// origin), S-29 (dev detection,
 // DevTools menu), C-6 (agent token), C-7 (secrets).
@@ -254,6 +255,106 @@ describe('electron/main.cjs', () => {
       ctx = await boot({ isPackaged: true });
       ctx.fake.electron.app.emit('second-instance', {}, ['/app', '--flag', 'redstring://open?url=x']);
       expect(await ctx.invoke('shared-link:take', ipcEvent(APP))).toBe('redstring://open?url=x');
+    });
+  });
+
+  describe('.redstring files opened with the app', () => {
+    const makeFile = (name = 'ideas.redstring') => {
+      const dir = fs.realpathSync(fs.mkdtempSync(path.join(ctx.tmp, 'elsewhere-')));
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, '{}');
+      return file;
+    };
+    const openFile = (file) => {
+      let prevented = false;
+      ctx.fake.electron.app.emit('open-file', { preventDefault() { prevented = true; } }, file);
+      return prevented;
+    };
+
+    beforeEach(async () => { ctx = await boot({ isPackaged: true }); });
+
+    it('a double-clicked file is unreadable until taken, then approved, and taken once', async () => {
+      const file = makeFile();
+      expect(openFile(file)).toBe(true);
+      await expect(ctx.invoke('file:read', ipcEvent(APP), file)).rejects.toThrow(/not approved/);
+      expect(await ctx.invoke('opened-file:take', ipcEvent(APP))).toEqual([file]);
+      expect((await ctx.invoke('file:read', ipcEvent(APP), file)).content).toBe('{}');
+      expect(await ctx.invoke('opened-file:take', ipcEvent(APP))).toEqual([]);
+      const persisted = JSON.parse(fs.readFileSync(path.join(ctx.userData, 'RedstringMain', 'approved-paths.json'), 'utf-8'));
+      expect(persisted.files).toContain(file);
+    });
+
+    it('takes a file from a second launch, on Windows and Linux', async () => {
+      const file = makeFile();
+      ctx.fake.electron.app.emit('second-instance', {}, ['/app', '--flag', file]);
+      expect(await ctx.invoke('opened-file:take', ipcEvent(APP))).toEqual([file]);
+    });
+
+    it('takes what a second copy was handed by macOS, checked like anything else', async () => {
+      const file = makeFile();
+      const secret = makeFile('id_rsa');
+      ctx.fake.electron.app.emit('second-instance', {}, ['/app'], '/', { openedFiles: [file, secret, 'relative.redstring', 7], appLink: null });
+      expect(await ctx.invoke('opened-file:take', ipcEvent(APP))).toEqual([file]);
+      ctx.fake.electron.app.emit('second-instance', {}, ['/app'], '/', { openedFiles: 'nope', appLink: 'redstring://open?url=x' });
+      expect(await ctx.invoke('opened-file:take', ipcEvent(APP))).toEqual([]);
+      expect(await ctx.invoke('shared-link:take', ipcEvent(APP))).toBe('redstring://open?url=x');
+    });
+
+    it('a launch offers what it holds when it asks for the single-instance lock', () => {
+      expect(ctx.fake.calls.singleInstanceData).toEqual({ openedFiles: [], appLink: null });
+    });
+
+    it('a link in the same arguments is the link, not a file', async () => {
+      const file = makeFile();
+      ctx.fake.electron.app.emit('second-instance', {}, ['/app', 'redstring://open?url=x', file]);
+      expect(await ctx.invoke('opened-file:take', ipcEvent(APP))).toEqual([]);
+    });
+
+    it('tells an open window there is a file to take', async () => {
+      const file = makeFile();
+      openFile(file);
+      const wc = ctx.fake.calls.windows.find((w) => w.loadedURL).webContents;
+      expect(wc.sent.map(([channel]) => channel)).toContain('opened-file:available');
+    });
+
+    it('approves nothing but a real .redstring file', async () => {
+      const secret = makeFile('id_rsa');
+      const link = path.join(path.dirname(secret), 'notes.redstring');
+      fs.symlinkSync(secret, link);
+      const folder = path.join(path.dirname(secret), 'folder.redstring');
+      fs.mkdirSync(folder);
+      for (const bad of [secret, link, folder, 'relative.redstring', path.join(path.dirname(secret), 'gone.redstring')]) {
+        openFile(bad);
+        expect(await ctx.invoke('opened-file:take', ipcEvent(APP))).toEqual([]);
+        expect(await ctx.invoke('opened-file:drop', ipcEvent(APP), bad)).toBe(null);
+      }
+      await expect(ctx.invoke('file:read', ipcEvent(APP), link)).rejects.toThrow(/not approved/);
+      await expect(ctx.invoke('file:read', ipcEvent(APP), secret)).rejects.toThrow(/not approved/);
+    });
+
+    it('a drop approves its file and answers with the real path', async () => {
+      const file = makeFile();
+      const link = path.join(path.dirname(file), 'alias.redstring');
+      fs.symlinkSync(file, link);
+      expect(await ctx.invoke('opened-file:drop', ipcEvent(APP), link)).toBe(file);
+      expect((await ctx.invoke('file:read', ipcEvent(APP), file)).content).toBe('{}');
+      await expect(ctx.invoke('file:read', ipcEvent(APP), link)).rejects.toThrow(/not approved/);
+    });
+
+    it('file:isSameFile knows one file by two paths, and asks that both be allowed', async () => {
+      const file = makeFile();
+      const other = makeFile('other.redstring');
+      const link = path.join(path.dirname(file), 'alias.redstring');
+      fs.symlinkSync(file, link);
+      await ctx.invoke('opened-file:drop', ipcEvent(APP), file);
+      await expect(ctx.invoke('file:isSameFile', ipcEvent(APP), file, link)).rejects.toThrow(/not approved/);
+      const openDocs = path.join(ctx.documents, 'Redstring');
+      fs.mkdirSync(openDocs, { recursive: true });
+      const inside = path.join(openDocs, 'inside.redstring');
+      fs.symlinkSync(file, inside);
+      expect(await ctx.invoke('file:isSameFile', ipcEvent(APP), file, inside)).toBe(true);
+      await ctx.invoke('opened-file:drop', ipcEvent(APP), other);
+      expect(await ctx.invoke('file:isSameFile', ipcEvent(APP), file, other)).toBe(false);
     });
   });
 

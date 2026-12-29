@@ -7,6 +7,7 @@ const fsSync = require('node:fs');
 const crypto = require('node:crypto');
 const { initUpdater } = require('./updater.cjs');
 const { isAppLink, appLinkFromArgv } = require('./appLink.cjs');
+const { isUniverseFilePath, universeFilesFromArgv, resolveUniverseFile } = require('./openedFile.cjs');
 const {
   isTrustedSender,
   isAppUrl,
@@ -282,8 +283,9 @@ const ensureDirectories = async () => {
 // node-content render could turn `file:read`/`write`/`delete` into arbitrary
 // filesystem access. Files are reachable only if (a) they live under one of
 // the two Redstring file roots, or (b) main approved them from a system
-// open/save dialog result (see ipcGuards.createPathApprovals). The renderer has
-// no way to add an approval.
+// open/save dialog result, or a .redstring file the person opened with the app
+// (see ipcGuards.createPathApprovals). Page script has no way to name a path
+// for approval.
 const initApprovals = () => {
   approvals = createPathApprovals({ persistPath: path.join(getMainOwnedPath(), 'approved-paths.json') });
   try {
@@ -1054,6 +1056,20 @@ handle('file:stat', async (event, filePath) => {
   }
 });
 
+// The same file under two paths: a link, a different case on a case-insensitive
+// disk, a mapped drive. Says only yes or no; both paths must already be allowed.
+handle('file:isSameFile', async (event, a, b) => {
+  const safeA = assertAccessAllowed(a, 'file:isSameFile');
+  const safeB = assertAccessAllowed(b, 'file:isSameFile');
+  try {
+    const [statA, statB] = await Promise.all([fs.stat(safeA, { bigint: true }), fs.stat(safeB, { bigint: true })]);
+    // Some network and FAT volumes report 0 for every file.
+    return statA.ino !== 0n && statA.ino === statB.ino && statA.dev === statB.dev;
+  } catch {
+    return false;
+  }
+});
+
 handle('file:folderExists', async (event, folderPath) => {
   try {
     const safePath = assertAccessAllowed(folderPath, 'file:folderExists');
@@ -1439,11 +1455,19 @@ if (isDev) {
 // arrives before the page is listening isn't lost.
 let pendingAppLink = appLinkFromArgv(process.argv);
 
+// A .redstring file the OS handed over waits here the same way. Approved only
+// when taken: the OS can deliver one before approvals are loaded.
+let pendingOpenedFiles = pendingAppLink ? [] : universeFilesFromArgv(process.argv);
+
 const showMainWindow = () => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
-  } else if (app.isReady() && BrowserWindow.getAllWindows().length === 0) {
+    app.focus({ steal: true });
+    // Before the first window, startup is still on its way to opening it (and
+    // to loading approvals and storage): a launch from a link or a file must
+    // not get ahead of that.
+  } else if (appWindowOpened && app.isReady() && BrowserWindow.getAllWindows().length === 0) {
     createWindow();
   }
 };
@@ -1460,17 +1484,50 @@ handle('shared-link:take', async () => {
   return link;
 });
 
+const receiveOpenedFiles = (files) => {
+  pendingOpenedFiles.push(...files);
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('opened-file:available');
+  showMainWindow();
+};
+
+const approveUniverseFile = async (filePath) => {
+  const resolved = await resolveUniverseFile(filePath);
+  if (resolved) approveFromDialog(resolved, 'file');
+  else console.warn('[FileIPC] Not a universe file, not opened:', filePath);
+  return resolved;
+};
+
+handle('opened-file:take', async () => {
+  const files = pendingOpenedFiles;
+  pendingOpenedFiles = [];
+  const resolved = await Promise.all(files.map(approveUniverseFile));
+  return [...new Set(resolved.filter(Boolean))];
+});
+
+// A file dropped on the window. Only the preload reaches this, with the path
+// webUtils.getPathForFile found on a File from a real drop: page script can't
+// name a path through it, and main still takes nothing but a .redstring file.
+handle('opened-file:drop', async (event, filePath) => approveUniverseFile(filePath));
+
 // macOS delivers a link here, at launch and while running.
 app.on('open-url', (event, url) => {
   event.preventDefault();
   if (isAppLink(url)) receiveAppLink(url);
 });
 
+// macOS delivers a double-clicked file here, at launch and while running.
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  if (isUniverseFilePath(filePath)) receiveOpenedFiles([filePath]);
+});
+
 // Second-launch attempts are forwarded here by the single-instance lock. On
-// Windows and Linux a link arrives this way.
-app.on('second-instance', (_event, argv) => {
-  const link = appLinkFromArgv(argv);
+// Windows and Linux a link or a double-clicked file arrives this way.
+app.on('second-instance', (_event, argv, _workingDirectory, handedOver) => {
+  const link = appLinkFromArgv([...argv, handedOver?.appLink]);
+  const files = universeFilesFromArgv([...argv, ...(Array.isArray(handedOver?.openedFiles) ? handedOver.openedFiles : [])]);
   if (link) receiveAppLink(link);
+  else if (files.length > 0) receiveOpenedFiles(files);
   else showMainWindow();
 });
 
@@ -1485,7 +1542,11 @@ app.whenReady().then(async () => {
   // --session instances are intentionally isolated (own data dir + partition),
   // so they skip the lock — it's keyed on the shared userData path.
   if (!sessionName) {
-    const gotTheLock = app.requestSingleInstanceLock();
+    // macOS gives a launch its file or link as an event, not an argument, so
+    // hand it to the copy that's already open rather than quit with it. Dev and
+    // the installed app share this lock: a file opened with one lands in the
+    // other if that's the one running. The first copy checks these like any other.
+    const gotTheLock = app.requestSingleInstanceLock({ openedFiles: pendingOpenedFiles, appLink: pendingAppLink });
     if (!gotTheLock) {
       app.quit();
       return;

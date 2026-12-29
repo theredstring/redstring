@@ -31,13 +31,30 @@ function exposedApi(argv) {
 const shape = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, typeof v === 'object' && v ? Object.keys(v).sort() : typeof v]));
 
 describe('preload surface', () => {
+  it('a drop sends main the path of the File it was given, and takes no path from the page', async () => {
+    const fake = createFakeElectron({ userData: os.tmpdir(), documents: os.tmpdir() });
+    const files = new Map();
+    const page = {};
+    files.set(page, '/Users/x/dropped.redstring');
+    fake.electron.webUtils = { getPathForFile: (file) => files.get(file) ?? '' };
+    loadWithFakes(PRELOAD, { electron: fake.electron });
+    const { api } = fake.calls.exposed;
+    await api.openedFiles.fromDrop(page);
+    await api.openedFiles.fromDrop('/Users/x/.ssh/id_rsa.redstring');
+    expect(fake.calls.invokes).toEqual([
+      ['opened-file:drop', '/Users/x/dropped.redstring'],
+      ['opened-file:drop', '']
+    ]);
+  });
+
   it('exposes exactly this API in a packaged build', () => {
     const { name, api } = exposedApi([]);
     expect(name).toBe('electron');
     expect(shape(api)).toEqual({
       isElectron: 'boolean',
       sharedLinks: ['onAvailable', 'take'],
-      fileSystem: ['deleteFile', 'fileExists', 'folderExists', 'getPathParent', 'mkdir', 'pickFile', 'pickFolder', 'readFile', 'readFileBytes', 'saveAs', 'showItemInFolder', 'statFile', 'writeFile'],
+      openedFiles: ['fromDrop', 'onAvailable', 'take'],
+      fileSystem: ['deleteFile', 'fileExists', 'folderExists', 'getPathParent', 'isSameFile', 'mkdir', 'pickFile', 'pickFolder', 'readFile', 'readFileBytes', 'saveAs', 'showItemInFolder', 'statFile', 'writeFile'],
       backups: ['clear', 'list', 'read', 'remove', 'reveal', 'snapshot', 'usage', 'write'],
       storage: ['clear', 'getAll', 'getItem', 'getPaths', 'removeItem', 'setAll', 'setItem'],
       secrets: ['delete', 'get', 'isAvailable', 'set'],
@@ -79,6 +96,10 @@ describe('packaging config', () => {
       grantFileProtocolExtraPrivileges: false,
       enableCookieEncryption: true
     });
+  });
+
+  it('opens .redstring files with the app, on every platform', () => {
+    expect(builder.fileAssociations).toEqual([expect.objectContaining({ ext: 'redstring', role: 'Editor', rank: 'Owner', mimeType: 'application/x-redstring' })]);
   });
 
   it('registers no custom URL protocol and ships the migration page unpacked', () => {

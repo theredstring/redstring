@@ -802,6 +802,10 @@ const Panel = memo(
     useEffect(() => {
       if (leftPanelViewRequest) setLeftViewActive(leftPanelViewRequest.view);
     }, [leftPanelViewRequest]);
+
+    useEffect(() => {
+      if (side === 'left') useCanvasUIStore.setState({ leftPanelActiveView: leftViewActive });
+    }, [side, leftViewActive]);
     // Apply consistent gap spacing across all views to prevent TypeList overlap
     const [sectionCollapsed, setSectionCollapsed] = useState({});
     const [sectionMaxHeights, setSectionMaxHeights] = useState({});

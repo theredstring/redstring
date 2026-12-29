@@ -14,6 +14,8 @@ import workspaceService from '../../../services/WorkspaceService.js';
 import { runPendingCallbacks, RECONNECT_RESUME_KEY } from '../../../services/githubAuthCallbacks.js';
 import { persistentAuth } from '../../../services/persistentAuth.js';
 import { getStorageKey } from '../../../utils/storageUtils.js';
+import UniverseFileDropHost from './UniverseFileDropHost.jsx';
+import { UNIVERSE_FILE_OPENED_EVENT } from '../../../services/universeFileDrop.js';
 import { onRenderProbe } from '../../../utils/perf/renderProbe.js';
 import { vlog } from '../../../utils/verboseLog.js';
 
@@ -309,6 +311,19 @@ function UniverseHost() {
     };
   }, []); // Run once on mount
 
+  // Opening a universe file is a way in: nothing left to set up.
+  useEffect(() => {
+    const handler = () => {
+      try {
+        localStorage.setItem(getStorageKey('redstring-welcome-seen'), 'true');
+        localStorage.setItem('redstring-welcome-seen', 'true');
+      } catch { }
+      setShowStorageSetupModal(false);
+    };
+    window.addEventListener(UNIVERSE_FILE_OPENED_EVENT, handler);
+    return () => window.removeEventListener(UNIVERSE_FILE_OPENED_EVENT, handler);
+  }, []);
+
   // Show onboarding modal when there's no universe file and universe isn't loaded
   useEffect(() => {
     let cancelled = false;
@@ -505,6 +520,8 @@ function UniverseHost() {
       <SaveStatusDisplay hidden={showStorageSetupModal || readOnlyOpen} />
 
       <ReadOnlyHost />
+
+      <UniverseFileDropHost />
 
       {/* GitHub reconnect — a Git-backed universe failed to load. Yields to
           onboarding, which owns the screen when it's up. */}
