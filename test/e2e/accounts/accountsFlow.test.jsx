@@ -130,6 +130,47 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     await accounts.deleteAccount();
   });
 
+  it('two devices with Cloud as primary: the newer cloud copy opens, and edits on both clash', async () => {
+    await signInAs('google', 'as-ada');
+    await accounts.deleteAccount();
+    await signInAs('google', 'as-ada');
+    cloudSlot.__resetCloudSlotForTests({ delay: 10 });
+    const state = (n) => ({
+      graphs: new Map([['g1', { id: 'g1', name: 'Main', instances: new Map(), edgeIds: [] }]]),
+      nodePrototypes: new Map(Array.from({ length: n }, (_, i) => [`t${i}`, { id: `t${i}`, name: `Thing ${i}` }])),
+      edges: new Map()
+    });
+    const device = () => {
+      const rows = new Map([['u1', { slug: 'u1', name: 'Shared Map', sourceOfTruth: 'cloud' }]]);
+      return { rows, getUniverse: (s) => rows.get(s), updateUniverse: async (s, u) => { rows.set(s, { ...rows.get(s), ...u }); } };
+    };
+
+    // The laptop starts it in the cloud and saves three things.
+    const laptop = device();
+    expect((await cloudSlot.attachCloud(laptop, 'u1', state(3))).ok).toBe(true);
+
+    // The phone has seen nothing yet: it opens the cloud copy.
+    const phone = device();
+    phone.rows.set('u1', { ...phone.rows.get('u1'), cloud: { enabled: true, slug: 'shared-map' } });
+    let read = await cloudSlot.readCloudCopy(phone.getUniverse('u1'));
+    expect(cloudSlot.decideCloudLoad({ device: null, cloud: read, meta: phone.getUniverse('u1').cloud })).toEqual({ use: 'cloud' });
+    phone.rows.set('u1', { ...phone.getUniverse('u1'), cloud: { ...phone.getUniverse('u1').cloud, etag: read.etag } });
+
+    // The laptop saves again. The phone, with nothing waiting, takes the newer copy.
+    expect((await cloudSlot.pushCloudNow(laptop, 'u1', state(5))).ok).toBe(true);
+    read = await cloudSlot.readCloudCopy(phone.getUniverse('u1'));
+    expect(cloudSlot.decideCloudLoad({ device: state(3), cloud: read, meta: phone.getUniverse('u1').cloud })).toEqual({ use: 'cloud' });
+    expect(read.storeState.nodePrototypes.size).toBeGreaterThanOrEqual(5);
+
+    // Both change it: the phone's upload is refused, and its next open is a clash.
+    expect((await cloudSlot.pushCloudNow(laptop, 'u1', state(6))).ok).toBe(true);
+    expect((await cloudSlot.pushCloudNow(phone, 'u1', state(4))).error).toBe('changed_elsewhere');
+    read = await cloudSlot.readCloudCopy(phone.getUniverse('u1'));
+    expect(cloudSlot.decideCloudLoad({ device: state(4), cloud: read, meta: { ...phone.getUniverse('u1').cloud, dirty: true } })).toEqual({ use: 'device', clash: true });
+
+    await accounts.deleteAccount();
+  });
+
   it('links GitHub to a Google account from the signed-in app, then unlinks it', async () => {
     // Clear out any GitHub-only account for Bob, and start Bob's Google account fresh.
     await signInAs('github', 'as-bob');

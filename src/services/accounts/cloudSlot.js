@@ -49,12 +49,20 @@ export const cloudStatusFor = (slug) => useCloudSlotStore.getState().bySlug[slug
 const signedIn = () => useAccountStore.getState().status === 'signed-in';
 
 const pending = new Map(); // universe slug -> { timer, state }
+const inflight = new Map(); // universe slug -> the upload running now, so uploads go one at a time
+const outstanding = new Map(); // universe slug -> uploads started and not yet finished, the running one included
+
+/** The slot's source-of-truth value, beside 'local', 'git' and 'browser'. */
+export const CLOUD_SOURCE = 'cloud';
+export const isCloudPrimary = (universe) => (universe?.sourceOfTruth || universe?.raw?.sourceOfTruth) === CLOUD_SOURCE;
 let delayMs = CLOUD_PUSH_DELAY_MS;
 
 /** Tests only. */
 export function __resetCloudSlotForTests({ delay = CLOUD_PUSH_DELAY_MS } = {}) {
   for (const { timer } of pending.values()) clearTimeout(timer);
   pending.clear();
+  inflight.clear();
+  outstanding.clear();
   delayMs = delay;
   useCloudSlotStore.setState({ bySlug: {} });
 }
@@ -65,7 +73,13 @@ const cloudOf = (universe) => (universe?.cloud || universe?.raw?.cloud || null);
 export function queueCloudPush(backend, slug, state) {
   if (!slug || !state) return;
   const universe = backend.getUniverse?.(slug);
-  if (!cloudOf(universe)?.enabled) return;
+  const cloud = cloudOf(universe);
+  if (!cloud?.enabled) return;
+  // This device now holds edits the cloud hasn't had. Kept with the universe,
+  // so a load after a restart knows not to take a changed cloud copy over them.
+  if (!cloud.dirty) {
+    Promise.resolve(backend.updateUniverse?.(slug, { cloud: { ...cloud, dirty: true } }, { silent: true })).catch(() => {});
+  }
   const prior = pending.get(slug);
   if (prior) clearTimeout(prior.timer);
   const timer = setTimeout(() => {
@@ -99,7 +113,19 @@ const statusForError = (error) => {
  * @param {boolean} [options.replace] - write even over a copy changed elsewhere (the person chose to)
  * @returns {Promise<{ok: boolean, skipped?: string, error?: string}>}
  */
-export async function pushCloudNow(backend, slug, state, { replace = false } = {}) {
+export function pushCloudNow(backend, slug, state, options = {}) {
+  const before = inflight.get(slug) || Promise.resolve();
+  outstanding.set(slug, (outstanding.get(slug) || 0) + 1);
+  const run = before.catch(() => {}).then(() => pushOnce(backend, slug, state, options));
+  inflight.set(slug, run);
+  run.finally(() => {
+    outstanding.set(slug, Math.max(0, (outstanding.get(slug) || 1) - 1));
+    if (inflight.get(slug) === run) inflight.delete(slug);
+  }).catch(() => {});
+  return run;
+}
+
+async function pushOnce(backend, slug, state, { replace = false } = {}) {
   const universe = backend.getUniverse?.(slug);
   const cloud = cloudOf(universe);
   if (!cloud?.enabled || !cloud.slug) return { ok: false, skipped: 'not_enabled' };
@@ -129,8 +155,16 @@ export async function pushCloudNow(backend, slug, state, { replace = false } = {
       body,
       etag: replace ? null : (cloud.etag || null)
     });
+    const latest = cloudOf(backend.getUniverse?.(slug)) || cloud;
     await backend.updateUniverse(slug, {
-      cloud: { ...cloud, etag: etag || null, lastSaved: new Date().toISOString(), lastSavedUserNodes: userNodes }
+      cloud: {
+        ...latest,
+        etag: etag || null,
+        lastSaved: new Date().toISOString(),
+        lastSavedUserNodes: userNodes,
+        // Still waiting if a newer save is queued, or another upload is lined up behind this one.
+        dirty: pending.has(slug) || (outstanding.get(slug) || 0) > 1
+      }
     }, { silent: true });
     setStatus(slug, 'saved');
     return { ok: true };
@@ -188,6 +222,8 @@ export async function startUniverseInCloud(backend, { universeName, ensureUniver
     await detachCloud(backend, slug);
     throw Object.assign(new AccountError(result.error, 0), { slug });
   }
+  // Started in the cloud, the cloud is its primary.
+  await backend.updateUniverse(slug, { sourceOfTruth: CLOUD_SOURCE }, { silent: true });
   return { slug, cloudSlug };
 }
 
@@ -201,8 +237,66 @@ export async function detachCloud(backend, slug) {
     pending.delete(slug);
   }
   if (!cloud) return;
-  await backend.updateUniverse(slug, { cloud: { ...cloud, enabled: false } });
+  // The primary moves to this device's copy, so the universe never points at a slot that's off.
+  const primary = isCloudPrimary(universe)
+    ? { sourceOfTruth: (universe.localFile?.enabled || universe.raw?.localFile?.enabled) ? 'local' : 'browser' }
+    : {};
+  await backend.updateUniverse(slug, { cloud: { ...cloud, enabled: false }, ...primary });
   setStatus(slug, 'idle', null, { enabled: false });
+}
+
+/** The UI's live note that the primary moved, before the universe list refreshes. */
+export const noteCloudPrimary = (slug, primary) => setStatus(slug, cloudStatusFor(slug).status || 'idle', cloudStatusFor(slug).error || null, { primary });
+
+export const markCloudConflict = (slug) => setStatus(slug, 'conflict', 'changed_elsewhere');
+export const markCloudOffline = (slug, code = 'network_error') => setStatus(slug, code === 'signed_out' ? 'signed-out' : 'offline', code);
+
+/**
+ * Read the cloud copy for a load, saying why when there isn't one.
+ * @returns {Promise<{state: 'ok', storeState, etag} | {state: 'missing'} | {state: 'unreachable', code}>}
+ */
+export async function readCloudCopy(universe) {
+  const cloud = cloudOf(universe);
+  if (!cloud?.enabled || !cloud.slug) return { state: 'unreachable', code: 'not_enabled' };
+  if (!signedIn()) return { state: 'unreachable', code: 'signed_out' };
+  try {
+    const { bytes, etag } = await downloadCloudCopy(cloud.slug, { bytes: true });
+    const data = await parseRedstringBytes(bytes);
+    const { storeState } = importFromRedstring(data);
+    if (!storeState) return { state: 'unreachable', code: 'unreadable' };
+    return { state: 'ok', storeState, etag: etag || null };
+  } catch (error) {
+    if (error?.code === 'not_found') return { state: 'missing' };
+    return { state: 'unreachable', code: error?.code || 'network_error' };
+  }
+}
+
+/**
+ * Which copy a cloud-primary universe opens with. Pure.
+ *
+ *  - Cloud unreachable or signed out: this device's copy; uploads wait.
+ *  - No cloud copy yet: this device's copy, uploaded.
+ *  - No copy on this device: the cloud's.
+ *  - Cloud unchanged since this device last saw it: this device's copy (it
+ *    may hold edits not yet uploaded; those are sent).
+ *  - Cloud changed and nothing waiting here: the cloud's.
+ *  - Cloud changed and edits waiting here: a clash. This device's copy opens,
+ *    nothing is uploaded, and the person chooses.
+ *  - A cloud copy with no things never replaces a device copy that has some:
+ *    treated as a clash too.
+ *
+ * @returns {{ use: 'device'|'cloud'|'none', push?: boolean, clash?: boolean, offline?: string }}
+ */
+export function decideCloudLoad({ device, cloud, meta }) {
+  const deviceThings = device ? countUserPrototypes(device) : 0;
+  if (cloud.state === 'unreachable') return device ? { use: 'device', offline: cloud.code } : { use: 'none', offline: cloud.code };
+  if (cloud.state === 'missing') return device ? { use: 'device', push: true } : { use: 'none' };
+  if (!device) return { use: 'cloud' };
+  const unchanged = !!meta?.etag && cloud.etag === meta.etag;
+  if (unchanged) return { use: 'device', push: !!meta?.dirty };
+  if (countUserPrototypes(cloud.storeState) === 0 && deviceThings > 0) return { use: 'device', clash: true };
+  if (meta?.dirty) return { use: 'device', clash: true };
+  return { use: 'cloud' };
 }
 
 /** The cloud copy as store state, with the etag it was read at. Null when there is none. */
@@ -244,7 +338,9 @@ export async function openCloudUniverse(backend, cloudSlug, name, { asCopy = fal
   const created = await backend.createUniverse(name || cloudSlug, {
     enableGit: false,
     enableLocal: false,
-    sourceOfTruth: 'browser',
+    // Opened from the cloud, the cloud is its primary; a copy opened beside a
+    // clash lives on this device only.
+    sourceOfTruth: asCopy ? 'browser' : CLOUD_SOURCE,
     loadsOwnState: true
   });
   const slug = created?.slug;
