@@ -67,7 +67,9 @@ start_group() {
 # --- Server ----------------------------------------------------------------
 export WRANGLER_SEND_METRICS=false
 bold "Preparing the local accounts database…"
-if [ "${REAL}" = 1 ]; then MIGRATE=db:migrate:local; SERVE=dev:local; else MIGRATE=db:migrate:e2e; SERVE=dev:e2e; fi
+# Fake mode serves test Stripe's checkout and billing portal from the local
+# server, so paying and cancelling can be clicked through by hand.
+if [ "${REAL}" = 1 ]; then MIGRATE=db:migrate:local; SERVE="dev:local"; else MIGRATE=db:migrate:e2e; SERVE="dev:e2e -- --var FAKE_STRIPE_PAGES:local"; fi
 (cd "${CLOUD_DIR}" && echo y | npm run --silent "${MIGRATE}" >"${LOG_DIR}/migrate.log" 2>&1) \
   || fail "Database setup failed. Details: ${LOG_DIR}/migrate.log"
 
@@ -122,9 +124,14 @@ cat <<EOF
   Sign-in methods. A GitHub test person who already has their own account
   shows the "already signs in to a different account" refusal.
 
+  Plans: Get Cloud opens a test checkout page; press Pay (test). Manage
+  billing opens a test portal where Cancel plan (test) drops you to Free.
   Free plan on this server: ${FREE_MB} MB.
-  Checkout can't be clicked through by hand here (the fake checkout uses
-  Stripe's real address); the automated tests cover paying.
+
+  What the server holds right now (accounts, plans, usage):
+    (cd "${CLOUD_DIR}" && npm run inspect:e2e)
+  Run the hourly cleanup the hosted server does:
+    curl "${SERVER_URL}/__scheduled?cron=17+*+*+*+*"
 
 EOF
 fi

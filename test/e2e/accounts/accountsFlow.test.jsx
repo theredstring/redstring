@@ -110,6 +110,26 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     await accounts.deleteAccount();
   });
 
+  it('starts a universe in the cloud from onboarding, and refuses a name the cloud already has', async () => {
+    await signInAs('github', 'as-bob');
+    await accounts.deleteAccount();
+    await signInAs('github', 'as-bob');
+    cloudSlot.__resetCloudSlotForTests({ delay: 10 });
+    const rows = new Map();
+    const backend = { getUniverse: (s) => rows.get(s), updateUniverse: async (s, u) => { rows.set(s, { ...rows.get(s), ...u }); } };
+    const ensureUniverse = async (name) => { rows.set('first', { slug: 'first', name }); return 'first'; };
+    const empty = { graphs: new Map(), nodePrototypes: new Map(), edges: new Map(), _universeSlug: 'first' };
+
+    const started = await cloudSlot.startUniverseInCloud(backend, { universeName: 'Field Notes', ensureUniverse, getState: () => empty });
+    expect(started).toEqual({ slug: 'first', cloudSlug: 'field-notes' });
+    expect((await accounts.listCloudUniverses()).map((u) => u.slug)).toEqual(['field-notes']);
+
+    // On another device: the same name is taken, so onboarding offers to open it instead.
+    await expect(cloudSlot.startUniverseInCloud({ getUniverse: () => null, updateUniverse: async () => {} }, { universeName: 'Field Notes', ensureUniverse, getState: () => empty }))
+      .rejects.toMatchObject({ code: 'cloud_name_taken' });
+    await accounts.deleteAccount();
+  });
+
   it('links GitHub to a Google account from the signed-in app, then unlinks it', async () => {
     // Clear out any GitHub-only account for Bob, and start Bob's Google account fresh.
     await signInAs('github', 'as-bob');
@@ -186,7 +206,8 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     expect(useAccountStore.getState().me.plan.id).toBe('free');
 
     await accounts.startCheckout('cloud');
-    expect(new URL(lastOpened()).hostname).toBe('checkout.stripe.com');
+    // Stripe's own host, or the local server's own page when it serves test checkout (npm run dev:accounts).
+    expect(['checkout.stripe.com', new URL(SERVER).hostname]).toContain(new URL(lastOpened()).hostname);
     const success = await browseCheckout(lastOpened());
     expect(success).toBe('http://localhost:4001/?billing=success');
 
@@ -198,7 +219,7 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     // Already paying: a second checkout is refused; the billing portal opens instead.
     await expect(accounts.startCheckout('pro')).rejects.toMatchObject({ code: 'use_billing_portal' });
     await accounts.openBillingPortal();
-    expect(new URL(lastOpened()).hostname).toBe('billing.stripe.com');
+    expect(['billing.stripe.com', new URL(SERVER).hostname]).toContain(new URL(lastOpened()).hostname);
 
     await accounts.uploadCloudCopy({ slug: 'one', name: 'One', text: '{}' });
     await accounts.uploadCloudCopy({ slug: 'two', name: 'Two', text: '{}' });
