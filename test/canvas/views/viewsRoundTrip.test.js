@@ -41,9 +41,10 @@ describe('views are saved with the universe', () => {
     expect(file.spatialGraphs.graphs.main['redstring:instances']['cell-1']).not.toHaveProperty('redstring:view');
   });
 
-  it('a file read through the unknown-field quarantine keeps them', () => {
+  it('a file read through the unknown-field quarantine keeps them, and says it uses views', () => {
     setNodeView('main', 'cell-1', 'image');
     const file = exportToRedstring(st());
+    expect(file.metadata.features).toContain('canvas-views');
     const kept = quarantineUnknownFields(JSON.parse(JSON.stringify(file)), file.format || file.metadata?.version);
     const { storeState } = importFromRedstring(kept);
     expect(storeState.graphs.get('main').instances.get('cell-1').view).toBe('image');
@@ -59,6 +60,9 @@ describe('views are saved with the universe', () => {
     const web = file.spatialGraphs.graphs['cell-web'];
     delete web['redstring:listOrder'];
     web._preserved = { '4.1.0': { 'redstring:listOrder': ['mem-1', 'rib-1'] } };
+    // As an older build that predates the views saves it.
+    file.metadata.formatRevision = 15;
+    file.metadata.features = file.metadata.features.filter((id) => id !== 'canvas-views');
     const { storeState } = importFromRedstring(file);
     expect(storeState.graphs.get('main').instances.get('cell-1').view).toBe('text');
     expect(storeState.graphs.get('cell-web').listOrder).toEqual(['mem-1', 'rib-1']);

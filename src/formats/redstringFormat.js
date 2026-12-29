@@ -2045,7 +2045,7 @@ export const importFromRedstring = (redstringData, storeActions) => {
           if (instance._preserved) convertedInstance._preserved = instance._preserved;
 
           // A build that predates a node's format banked it in _preserved.
-          for (const [key, field] of [['redstring:format', 'format'], ['redstring:linkedFormat', 'linkedFormat'], ['redstring:view', 'view']]) {
+          for (const [key, field] of [['redstring:format', 'format'], ['redstring:linkedFormat', 'linkedFormat']]) {
             if (convertedInstance[field]) continue;
             const banked = takeFromPreserved(convertedInstance, key);
             if (typeof banked === 'string') convertedInstance[field] = banked;
@@ -2108,7 +2108,7 @@ export const importFromRedstring = (redstringData, storeActions) => {
         if (pictureRaw != null) graphShape.picture = pictureRaw;
         const createdAtRaw = graph['redstring:createdAt'] ?? graph.createdAt;
         if (createdAtRaw != null) graphShape.createdAt = createdAtRaw;
-        // The order its Things are listed in (formats/views), kept by an older build in _preserved.
+        // The order its Things are listed in (formats/views). One an older build banked comes back first (formatChanges.js).
         const listOrderRaw = graph['redstring:listOrder'] ?? graph.listOrder;
         if (Array.isArray(listOrderRaw)) {
           const listOrder = listOrderRaw.filter((id) => typeof id === 'string' && id);
@@ -2117,13 +2117,6 @@ export const importFromRedstring = (redstringData, storeActions) => {
 
         // Carry the quarantine bag onto the store object (opaque cargo, D1/P1.3)
         if (graph._preserved) graphShape._preserved = graph._preserved;
-        if (!graphShape.listOrder) {
-          const banked = takeFromPreserved(graphShape, 'redstring:listOrder');
-          if (Array.isArray(banked)) {
-            const listOrder = banked.filter((id) => typeof id === 'string' && id);
-            if (listOrder.length) graphShape.listOrder = listOrder;
-          }
-        }
 
         graphsMap.set(id, graphShape);
       } catch (error) {
