@@ -10,6 +10,9 @@ import {
 } from './constants.js'; // Import necessary constants
 import useGraphStore from './store/graphStore.js'; // Import store for textSettings
 import { measureTextBlockHeight, measureTextWidth, buildNodeFontString, getTextMetricsVersion } from './services/textMeasurement.js';
+import { nodeViewOf } from './components/canvas/formats/views/views.js';
+import { viewDimensions } from './components/canvas/formats/views/viewGeometry.js';
+import { listLineCount } from './components/canvas/formats/views/listRows.js';
 
 // --- Define constants for preview dimensions ---
 const PREVIEW_NODE_WIDTH = 720; // Wider for preview
@@ -106,6 +109,18 @@ export const getNodeDimensions = (node, isPreviewing = false, descriptionContent
       innerNetworkHeight: 0,
       descriptionAreaHeight: 0
     };
+  }
+
+  // A node drawn in a view (formats/views) has the view's box.
+  const view = isPreviewing ? null : nodeViewOf(node);
+  if (view) {
+    const viewTextSettings = textSettingsOverride
+      ? { ...useGraphStore.getState().textSettings, ...textSettingsOverride }
+      : useGraphStore.getState().textSettings;
+    const rowCount = view === 'list'
+      ? (node.viewRowCount ?? listLineCount(useGraphStore.getState(), node.prototypeId))
+      : 0;
+    return viewDimensions(node, view, viewTextSettings || {}, { rowCount, neutral: !!textSettingsOverride });
   }
 
   // Use getters to access node properties

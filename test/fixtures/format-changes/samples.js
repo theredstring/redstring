@@ -179,6 +179,14 @@ export const SAMPLES = {
     return { state };
   },
 
+  'canvas-views': () => {
+    // Pressure drawn as a List of its web, in the order Area, Force.
+    const state = withInstance(baseState(), 'g-main', 'i-a', { view: 'list' });
+    withInstance(state, 'g-main', 'i-b', { view: 'text' });
+    state.graphs.get('g-def').listOrder = ['i-d-c', 'i-d-b'];
+    return { state };
+  },
+
   // A copy of another universe, with the Thing that stands for it and its home web.
   'universe-identity': () => {
     const state = baseState();

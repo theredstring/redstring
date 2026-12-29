@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { getNodeDimensions } from '../../../utils.js';
 import { findGroupDropTarget, groupDropDialogFor } from '../groups/groupDropTarget.js';
 import { setAddToGroupDialog } from '../dialogs/canvasDialogs.js';
+import { plusSignViewOf } from '../formats/views/plusSignView.js';
 
 /** The plus sign has finished morphing: create or place the Thing it became. */
 export function finishPlusSignMorph(ctx) {
@@ -49,6 +50,10 @@ export function finishPlusSignMorph(ctx) {
     storeActions.addNodeInstance(activeGraphId, newPrototypeId, position, newInstanceId);
     added = true;
   }
+
+  // Chosen in the view picker: it lands shown in that view (formats/views).
+  const view = added ? plusSignViewOf(plusSign) : null;
+  if (view) storeActions.updateNodeInstance(activeGraphId, newInstanceId, (instance) => { instance.view = view; });
 
   setPlusSign(added ? { ...plusSign, mode: 'landed', landedInstanceId: newInstanceId } : null);
   if (added) offerGroupForLandedThing(ctx, newInstanceId, center);

@@ -23,6 +23,9 @@ import useCanvasUIStore from '../../../store/canvasUIStore.js';
 import FormulaObjectsLayer from '../formats/formula/FormulaObjectsLayer.jsx';
 import { useFormulaObjects } from '../formats/formula/useFormulaObjects.js';
 import NodeSpawnLayer from '../spawn/NodeSpawnLayer.jsx';
+import NodeView from '../formats/views/NodeView.jsx';
+import { nodeViewOf } from '../formats/views/views.js';
+import useReadOnlyUniverse, { selectReadOnlyOpen } from '../../../store/readOnlyUniverse.js';
 import { cullUndecided } from '../data/culling.js';
 
 function NodeLayer({
@@ -45,6 +48,8 @@ function NodeLayer({
   const semanticOrbitActive = useCanvasUIStore((s) => s.semanticOrbitActive);
   // Things shown as a formula are drawn by their formula object instead.
   const formulaHiddenIds = useFormulaObjects().hiddenIds;
+  // A List is written in while its node is the one thing selected (formats/views).
+  const readOnly = useReadOnlyUniverse(selectReadOnlyOpen);
 
   // Determine which node should be treated as "active" for stacking,
   // Priority order: previewing > pie menu > single selection (for orbit overlay)
@@ -93,6 +98,37 @@ function NodeLayer({
       ? getNodeDimensions(node, true, null)
       : baseDimensions || getNodeDimensions(node, false, null);
     if (abstractionCarouselVisible && abstractionCarouselNode?.id === node.id) return null;
+    // Drawn in a view (formats/views): the same input as a node, its view's box.
+    const view = isPreviewing ? null : nodeViewOf(node);
+    if (view && dimensions.viewLayout) {
+      return (
+        <NodeView
+          key={node.id}
+          node={node}
+          view={view}
+          layout={dimensions.viewLayout}
+          currentWidth={dimensions.currentWidth}
+          currentHeight={dimensions.currentHeight}
+          isSelected={selectedInstanceIds.has(node.id)}
+          isDragging={isDragging}
+          editable={!readOnly && selectedInstanceIds.size === 1 && selectedInstanceIds.has(node.id)}
+          graphId={activeGraphId}
+          onMouseDown={(e) => nodeScope.current.handleNodeMouseDown(node, e)}
+          onPointerDown={(e) => nodeScope.current.touch.handleNodePointerDown(node, e)}
+          onPointerMove={(e) => nodeScope.current.touch.handleNodePointerMove(node, e)}
+          onPointerUp={(e) => nodeScope.current.touch.handleNodePointerUp(node, e)}
+          onPointerCancel={(e) => nodeScope.current.touch.handleNodePointerCancel(node, e)}
+          onTouchStart={(e) => nodeScope.current.touch.handleNodeTouchStart(node, e)}
+          onTouchMove={(e) => nodeScope.current.touch.handleNodeTouchMove(node, e)}
+          onTouchEnd={(e) => nodeScope.current.touch.handleNodeTouchEnd(node, e)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            showContextMenu(e.clientX, e.clientY, nodeScope.current.getContextMenuOptions(node.id));
+          }}
+        />
+      );
+    }
     return (
       <Node
         key={node.id}

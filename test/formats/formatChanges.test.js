@@ -263,21 +263,21 @@ describe('what every file says about itself', () => {
 describe('a file from a newer Redstring', () => {
   const newerDoc = () => {
     const doc = clone(load(FORMAT_CHANGES.find((c) => c.id === 'format-tracking')));
-    doc.metadata.features = [...doc.metadata.features, 'text-views'];
+    doc.metadata.features = [...doc.metadata.features, 'future-views'];
     doc.metadata.formatRevision = LATEST_FORMAT_REVISION + 3;
     const instance = doc.spatialGraphs.graphs['g-main']['redstring:instances']['i-a'];
-    instance['redstring:view'] = { kind: 'text', body: 'Pressure is force over area' };
+    instance['redstring:futureView'] = { kind: 'text', body: 'Pressure is force over area' };
     return doc;
   };
 
   it('opens, keeps what it does not know, and says which features they are', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { storeState, formatNotice } = importFromRedstring(newerDoc());
-    expect(formatNotice.unknownFeatures).toEqual(['text-views']);
+    expect(formatNotice.unknownFeatures).toEqual(['future-views']);
     const written = exportToRedstring(storeState);
     expect(JSON.stringify(written)).toContain('Pressure is force over area');
     // Still says it uses the feature, so the newer build knows on its next read.
-    expect(written.metadata.features).toContain('text-views');
+    expect(written.metadata.features).toContain('future-views');
     expect(written.metadata.formatRevision).toBe(LATEST_FORMAT_REVISION);
   });
 
@@ -288,7 +288,7 @@ describe('a file from a newer Redstring', () => {
     importFromRedstring(newerDoc());
     stop();
     expect(heard).toHaveLength(1);
-    expect(heard[0].unknownFeatures).toEqual(['text-views']);
+    expect(heard[0].unknownFeatures).toEqual(['future-views']);
   });
 
   it('keeps a notice for an interface that starts listening later', () => {
@@ -308,7 +308,7 @@ describe('a file from a newer Redstring', () => {
     delete instances.get('i-a')._preserved;
     storeState.graphs.set('g-main', { ...graph, instances });
     const written = exportToRedstring(storeState);
-    expect(written.metadata.features).not.toContain('text-views');
+    expect(written.metadata.features).not.toContain('future-views');
     expect(written._preserved?.newerFeatures).toBeUndefined();
   });
 

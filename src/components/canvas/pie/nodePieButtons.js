@@ -6,7 +6,7 @@
  * (`dispatchPie`, P5.02b step 5) rather than setters captured in `ctx`.
  */
 import { dimEditsWhenReadOnly } from './readOnlyButtons.js';
-import { ArrowLeft, ArrowUpFromDot, Bookmark, ChevronLeft, ChevronRight, ClipboardCopy, CopyPlus, CornerDownLeft, CornerUpLeft, Edit3, ImagePlus, Layers, NotebookText, Orbit, Package, PackageOpen, Palette, Plus, Scaling, SendToBack, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowUpFromDot, Bookmark, LayoutGrid, ChevronLeft, ChevronRight, ClipboardCopy, CopyPlus, CornerDownLeft, CornerUpLeft, Edit3, ImagePlus, Layers, NotebookText, Orbit, Package, PackageOpen, Palette, Plus, Scaling, SendToBack, Sparkles, Trash2 } from 'lucide-react';
 import BookSearch from '../../shared/bookSearchIcon.js';
 import { THUMBNAIL_MAX_DIMENSION, nextNodeSizeStep, nodeSizeLabel } from '../../../constants';
 import { copySelection } from '../../../utils/clipboard.js';
@@ -24,6 +24,7 @@ import { requestDeleteDefinition } from '../dialogs/deleteDefinition.js';
 import { projectGraphView } from '../../../core/openDefinitions.js';
 import { expandNodeInPlace, expandBlockLabel } from '../actions/expandInPlace.js';
 import { showNotice } from '../../shared/appDialogs.js';
+import { openViewPicker } from '../formats/views/viewPicker.js';
 
 const dispatchPie = (event, env) => useCanvasUIStore.getState().dispatchPie(event, env);
 
@@ -334,6 +335,15 @@ export function buildNodePieMenuPages(ctx) {
         if (getActionHoverItem()?.id === 'change-size') {
           setActivePieMenuItemForVision({ id: 'change-size', label: `Size: ${nodeSizeLabel(next)}` });
         }
+      }
+    },
+    {
+      // Show this placement as Text, Image or List, or as a Thing again
+      // (formats/views): a grid of the views, at the button.
+      id: 'node-view', label: 'View', icon: LayoutGrid, action: (instanceId, buttonPosition) => {
+        if (!instanceId || !activeGraphId) return;
+        const at = buttonPosition || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+        openViewPicker({ mode: 'node', graphId: activeGraphId, instanceId, at });
       }
     }
   ];

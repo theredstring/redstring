@@ -9,7 +9,7 @@ import { v4 as uuidv4 } from 'uuid';
  */
 function showStateOf(graph, instance) {
   const out = {};
-  for (const key of ['format', 'linkedFormat', 'sizeMul']) {
+  for (const key of ['format', 'linkedFormat', 'sizeMul', 'view']) {
     if (instance[key]) out[key] = instance[key];
   }
   const open = instance.openDefinition;
@@ -374,6 +374,7 @@ export function pasteClipboard(
       ...(node.format ? { format: node.format } : {}),
       ...(node.linkedFormat ? { linkedFormat: node.linkedFormat } : {}),
       ...(node.sizeMul ? { sizeMul: node.sizeMul } : {}),
+      ...(node.view ? { view: node.view } : {}),
       ...(open ? { openDefinition: { index: open.index, offset: { x: pos.x + open.dx, y: pos.y + open.dy } } } : {})
     };
   });

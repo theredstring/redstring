@@ -1,0 +1,96 @@
+/* The view picker (ViewPickerHost) and the views drawn on the canvas (NodeView). */
+.view-picker {
+  position: fixed;
+  z-index: 1000000;
+  box-sizing: border-box;
+  padding: 12px;
+  background: #DEDADA;
+  border: 2px solid maroon;
+  border-radius: 16px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  font-family: 'EmOne', sans-serif;
+  color: maroon;
+  user-select: none;
+}
+.view-picker-title {
+  font-weight: bold;
+  font-size: 0.95rem;
+  margin: 0 2px 8px;
+}
+.view-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.view-picker-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  aspect-ratio: 1;
+  padding: 6px;
+  background: #bdb5b5;
+  color: maroon;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  font-family: inherit;
+  font-weight: bold;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.view-picker-tile:hover,
+.view-picker-tile:focus-visible {
+  border-color: maroon;
+  outline: none;
+}
+.view-picker-tile.active {
+  background: maroon;
+  color: #DEDADA;
+}
+
+.node-view-text,
+.node-view-list {
+  font-family: 'EmOne', sans-serif;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.node-view-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+.node-view-row {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+.node-view-row-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.node-view-row input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.14);
+  border: none;
+  border-radius: 6px;
+  outline: none;
+  padding: 0 6px;
+  margin: 0;
+  height: 86%;
+  box-sizing: border-box;
+}
+.node-view-row input:focus {
+  background: rgba(255, 255, 255, 0.26);
+}
+.node-view-add {
+  opacity: 0.6;
+  font-style: italic;
+}

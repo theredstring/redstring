@@ -10,6 +10,7 @@ import { Profiler } from 'react';
 import { onRenderProbe } from '../../../utils/perf/renderProbe.js';
 import AbstractionCarousel from '../../../AbstractionCarousel.jsx';
 import ColorPickersHost from '../colorPickers/ColorPickersHost.jsx';
+import ViewPickerHost from '../formats/views/ViewPickerHost.jsx';
 import useCanvasUIStore from '../../../store/canvasUIStore.js';
 import { useCanvasDialogStore, setAddToGroupDialog, setSelfLoopDialog } from '../dialogs/canvasDialogs.js';
 import {
@@ -89,6 +90,7 @@ export default function CanvasOverlaysHost({ ctx }) {
 
       {/* The three colour pickers (P5.06b) */}
       <ColorPickersHost ctx={ctx} />
+      <ViewPickerHost />
 
       {/* Add to Group Dialog */}
       {
