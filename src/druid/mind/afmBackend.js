@@ -17,9 +17,10 @@ import { afmClient, assertAvailable } from './afmClient.js';
 /**
  * @param {Object} opts
  * @param {string} opts.executable   path to the built afm-bridge
+ * @param {boolean} [opts.greedy]    decode greedily: the same prompt gives the same answer (benchmarks)
  * @returns {Promise<Object>} a backend, after checking the model is available
  */
-export async function afmBackend({ executable }) {
+export async function afmBackend({ executable, greedy = false }) {
   if (!fs.existsSync(executable)) {
     throw new Error(`afm-bridge not built at ${executable}. Run: swift build -c release --package-path native/afm-bridge`);
   }
@@ -51,5 +52,6 @@ export async function afmBackend({ executable }) {
 
   const health = await send({ op: 'health' });
   try { assertAvailable(health); } catch (err) { child.kill(); throw err; }
-  return afmClient(send, health, () => { if (!closed) child.stdin.end(); });
+  const sendMode = greedy ? (req) => send(req.op === 'complete' ? { ...req, greedy: true } : req) : send;
+  return afmClient(sendMode, health, () => { if (!closed) child.stdin.end(); });
 }

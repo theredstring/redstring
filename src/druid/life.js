@@ -333,7 +333,15 @@ export async function* runLife({ world, mind, promptSpace = DEFAULT_PROMPT_SPACE
     };
 
     // ── CHOOSE ────────────────────────────────────────────────────────────
-    const menu = buildMenu(moves, ctx, { recent: st.recent, shown: st.shown, refused: st.refused, tick, left: st.left });
+    let menu = buildMenu(moves, ctx, { recent: st.recent, shown: st.shown, refused: st.refused, tick, left: st.left });
+    // A refusal streak (the model's guardrail, or a blank left empty, twice running):
+    // for a few moments nothing that needs the model to fill a blank is offered on
+    // the subject the refusals were about. Infrastructure, not a choice.
+    const pausedHere = st.fillPause && tick <= st.fillPause.until && st.fillPause.topic && world.topicOf?.(st.locus.web) === st.fillPause.topic;
+    if (pausedHere) {
+      const without = menu.filter(m => !m.blank);
+      if (without.length) menu = without;
+    }
     let item = null;
     let text = null;
     let result = null;
@@ -415,6 +423,11 @@ export async function* runLife({ world, mind, promptSpace = DEFAULT_PROMPT_SPACE
       }
       st.recent = [...st.recent, item.key].slice(-RECENT_SIZE);
     }
+    if (item && UNFILLED.test(result.summary || '')) {
+      st.fillStreak = (st.fillStreak || 0) + 1;
+      const topic = world.topicOf?.(st.locus.web);
+      if (st.fillStreak >= 2 && topic) st.fillPause = { topic, until: tick + FILL_PAUSE };
+    } else if (item && result.ok) st.fillStreak = 0;
     if (!result.ok && result.error) st.notice = `Your last move did not work: ${result.error}`;
     // A check's refusal, or a blank it could not fill, is remembered against
     // the item, so it is not offered again soon: chosen first every time, an
@@ -642,6 +655,8 @@ function snapshot(st) {
 }
 
 /** Failures that are a check saying no, as opposed to a slip. */
+/** Moments a refusal streak keeps blank-filling moves off the menu. */
+const FILL_PAUSE = 3;
 const UNFILLED = /: left the blank empty$|safety filter would not answer$/;
 const REFUSAL = /does not make sense|is not a kind of|not a part of|has a name of its own|cannot be a part of itself|cannot go inside itself|already exists|already here|about this place itself|about knowing in general|describes a quality|not that they differ|already both kinds of|already a kind of|too general to be a kind|an aspect of something|too long for a relation|does not say how|only repeats a name|could not tell from|not inside it|something you do|only puts names together|no subject of its own|already your goal|names something missing|already make up/i;
 /** Moves that build the web: their blanks are asked over where it stands only. */

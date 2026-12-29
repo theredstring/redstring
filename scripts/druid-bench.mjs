@@ -32,6 +32,7 @@ const { values: args } = parseArgs({
     scenario: { type: 'string', default: 'mixed' },
     at: { type: 'string', default: '12' },
     temperature: { type: 'string', default: '0.6' },
+    greedy: { type: 'boolean', default: false },
     record: { type: 'string', default: '' },
     out: { type: 'string', default: '' }
   }
@@ -50,11 +51,12 @@ const { openaiCompatible } = await import('../src/druid/mind/backends.js');
 const { createDruid } = await import('../src/druid/druid.js');
 const { promptSpaceFrom } = await import('../src/druid/promptSpace.js');
 const { benchSubject, summarize } = await import('../src/druid/lab/bench.js');
+const { dumpUniverse } = await import('../src/druid/lab/universeDump.js');
 const { EVAL, TRAIN, OTHER, SCENARIOS } = await import('../src/druid/lab/subjects.js');
 configureToolResultApplier({});
 
 const backend = args.mind === 'afm'
-  ? await (await import('../src/druid/mind/afmBackend.js')).afmBackend({ executable: args.bridge })
+  ? await (await import('../src/druid/mind/afmBackend.js')).afmBackend({ executable: args.bridge, greedy: args.greedy })
   : openaiCompatible({ endpoint: args.endpoint, model: args.model });
 const promptSpace = promptSpaceFrom(JSON.parse(fs.readFileSync(path.join(here, '..', 'src', 'druid', 'prompt-space.redstring'), 'utf8')));
 
@@ -101,7 +103,7 @@ for (const [i, subject] of subjects.entries()) {
     backend.close?.();
     process.exit(1);
   }
-  results.push({ subject, scenario, other, ...r });
+  results.push({ subject, scenario, other, ...r, universe: dumpUniverse(world) });
   const m = r.metrics;
   const steer = m.steering.map(s => `${s.request}: ${s.turned ? `turned in ${s.latency}, held ${s.held}%` : 'never turned'}`).join('; ');
   say(`${subject.padEnd(18)} ${scenario.padEnd(8)} things ${String(m.things).padStart(3)} · on subject ${String(m.onSubject).padStart(3)}% · drift ${m.driftCount} · positions ${m.positions.length} · failed ${m.failedPct}% · daydream ${m.daydreamPct}% · ${Math.round(r.ms / 1000)}s${steer ? `\n${' '.repeat(28)}${steer}` : ''}${m.drift.length ? `\n${' '.repeat(28)}drift: ${m.drift.join(', ')}` : ''}\n`);

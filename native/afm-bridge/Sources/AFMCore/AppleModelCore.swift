@@ -48,6 +48,7 @@ struct AppleModelRequest: Decodable {
     let user: String?
     let maxTokens: Int?
     let temperature: Double?
+    let greedy: Bool?
     let schema: SchemaSpec?
     let sid: String?
     let context: String?
@@ -212,7 +213,9 @@ final class LiveModel {
         guard let session = sessionFor(req, model: model) else {
             return ["ok": false, "error": "unknown session"]
         }
-        let options = GenerationOptions(temperature: req.temperature, maximumResponseTokens: req.maxTokens)
+        let options = (req.greedy ?? false)
+            ? GenerationOptions(sampling: .greedy, temperature: nil, maximumResponseTokens: req.maxTokens)
+            : GenerationOptions(temperature: req.temperature, maximumResponseTokens: req.maxTokens)
         do {
             var content: String
             if let spec = req.schema {
