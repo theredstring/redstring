@@ -958,6 +958,10 @@ const exportGraphEntry = (graph, graphId) => {
         ...(instance.format ? { "redstring:format": instance.format } : {}),
         ...(instance.linkedFormat ? { "redstring:linkedFormat": instance.linkedFormat } : {}),
 
+        // The view this placement is drawn in ("text", "image", "list";
+        // components/canvas/formats/views). Additive; per placement, not per Thing.
+        ...(instance.view ? { "redstring:view": instance.view } : {}),
+
         // Shown open in place: which of its prototype's definitions, and where that
         // definition's origin sits relative to this graph (core/openDefinitions.js).
         // Additive and optional, at the top level so older builds keep it in
@@ -994,6 +998,8 @@ const exportGraphEntry = (graph, graphId) => {
     ...(graph.color != null ? { "redstring:color": graph.color } : {}),
     ...(graph.picture != null ? { "redstring:picture": graph.picture } : {}),
     ...(graph.createdAt != null ? { "redstring:createdAt": graph.createdAt } : {}),
+    // The order its Things are listed in, in a List view (formats/views). Additive.
+    ...(Array.isArray(graph.listOrder) && graph.listOrder.length ? { "redstring:listOrder": [...graph.listOrder] } : {}),
 
     // No camera: where a web was last looked at is not part of the universe
     // (see graphViews in graphStore). A web opens framed on its largest cluster.
@@ -2002,6 +2008,8 @@ export const importFromRedstring = (redstringData, storeActions) => {
             // How it shows its definition when it opens (formats/)
             if (typeof instance['redstring:format'] === 'string') convertedInstance.format = instance['redstring:format'];
             if (typeof instance['redstring:linkedFormat'] === 'string') convertedInstance.linkedFormat = instance['redstring:linkedFormat'];
+            // The view it is drawn in (formats/views)
+            if (typeof instance['redstring:view'] === 'string') convertedInstance.view = instance['redstring:view'];
 
             // Shown open in place (core/openDefinitions.js)
             const openDefinition = instance['redstring:openDefinition'];
@@ -2037,7 +2045,7 @@ export const importFromRedstring = (redstringData, storeActions) => {
           if (instance._preserved) convertedInstance._preserved = instance._preserved;
 
           // A build that predates a node's format banked it in _preserved.
-          for (const [key, field] of [['redstring:format', 'format'], ['redstring:linkedFormat', 'linkedFormat']]) {
+          for (const [key, field] of [['redstring:format', 'format'], ['redstring:linkedFormat', 'linkedFormat'], ['redstring:view', 'view']]) {
             if (convertedInstance[field]) continue;
             const banked = takeFromPreserved(convertedInstance, key);
             if (typeof banked === 'string') convertedInstance[field] = banked;
@@ -2100,9 +2108,22 @@ export const importFromRedstring = (redstringData, storeActions) => {
         if (pictureRaw != null) graphShape.picture = pictureRaw;
         const createdAtRaw = graph['redstring:createdAt'] ?? graph.createdAt;
         if (createdAtRaw != null) graphShape.createdAt = createdAtRaw;
+        // The order its Things are listed in (formats/views), kept by an older build in _preserved.
+        const listOrderRaw = graph['redstring:listOrder'] ?? graph.listOrder;
+        if (Array.isArray(listOrderRaw)) {
+          const listOrder = listOrderRaw.filter((id) => typeof id === 'string' && id);
+          if (listOrder.length) graphShape.listOrder = listOrder;
+        }
 
         // Carry the quarantine bag onto the store object (opaque cargo, D1/P1.3)
         if (graph._preserved) graphShape._preserved = graph._preserved;
+        if (!graphShape.listOrder) {
+          const banked = takeFromPreserved(graphShape, 'redstring:listOrder');
+          if (Array.isArray(banked)) {
+            const listOrder = banked.filter((id) => typeof id === 'string' && id);
+            if (listOrder.length) graphShape.listOrder = listOrder;
+          }
+        }
 
         graphsMap.set(id, graphShape);
       } catch (error) {

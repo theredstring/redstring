@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import useImageCache, { cancelThumbnailFetch, evictImages, queueThumbnailFetch, touchImages } from '../../../services/imageCache.js';
 import { NODE_DEFAULT_COLOR } from '../../../constants';
+import { listLineCount } from '../formats/views/listRows.js';
 
 /** The active graph's hydrated nodes and the effects that keep its data whole: group anchors repaired and orphans swept, the image cache reconciled with the prototypes, and a missing graph re-created (moved verbatim from NodeCanvas, wave 6). */
 export function useActiveGraphData({
@@ -181,5 +182,17 @@ export function useActiveGraphData({
     }
   }, [activeGraphId, graphsMap, nodePrototypesMap, storeActions]);
 
-  return { hydratedNodes };
+  // Nodes drawn as a List grow with their web, which lives in another graph: this
+  // changes when one of their lists gets longer or shorter, so the canvas's nodes
+  // (and their boxes) are worked out again (formats/views).
+  const listViewRev = useMemo(() => {
+    let rev = '';
+    activeGraphInstances?.forEach((instance, id) => {
+      if (instance.view !== 'list') return;
+      rev += `${id}:${listLineCount({ graphs: graphsMap, nodePrototypes: nodePrototypesMap }, instance.prototypeId)};`;
+    });
+    return rev;
+  }, [activeGraphInstances, graphsMap, nodePrototypesMap]);
+
+  return { hydratedNodes, listViewRev };
 }

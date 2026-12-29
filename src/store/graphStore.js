@@ -6144,7 +6144,9 @@ const useGraphStore = create(saveCoordinatorMiddleware((set, get, api) => {
             ...(node.openDefinition ? { openDefinition: { ...node.openDefinition, offset: { ...node.openDefinition.offset } } } : {}),
             ...Object.fromEntries(FORMAT_KEYS.filter(key => node[key]).map(key => [key, node[key]])),
             // Its size (and an equation's: see moveFormat).
-            ...(node.sizeMul > 0 && node.sizeMul !== 1 ? { sizeMul: node.sizeMul } : {})
+            ...(node.sizeMul > 0 && node.sizeMul !== 1 ? { sizeMul: node.sizeMul } : {}),
+            // The view it is drawn in (formats/views).
+            ...(node.view ? { view: node.view } : {})
           });
         }
 

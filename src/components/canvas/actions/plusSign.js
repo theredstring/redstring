@@ -78,7 +78,9 @@ export function usePlusSignActions({
     const proto = ps.selectedPrototype
       ? (nodePrototypesMap.get(ps.selectedPrototype.id) || ps.selectedPrototype)
       : null;
-    if (!proto) return { name: ps.tempName };
+    // Made in a view (the view picker): the morph ends at the view's box.
+    const view = ps.view ? { view: ps.view } : {};
+    if (!proto) return { name: ps.tempName, ...view };
     // Mirrors the image resolution in the `nodes` memo. Read live, not from the
     // render-time imageCacheMap: the fetch in handleNodeSelection can land after
     // the render whose closures the morph callbacks captured.
@@ -87,7 +89,7 @@ export function usePlusSignActions({
     const imageAspectRatio = (cached && !proto.thumbnailSrc)
       ? cached.imageAspectRatio
       : (proto.imageAspectRatio ?? proto.semanticMetadata?.imageAspectRatio);
-    return { name: proto.name, thumbnailSrc, imageAspectRatio };
+    return { name: proto.name, thumbnailSrc, imageAspectRatio, description: proto.description, prototypeId: proto.id, ...view };
   };
 
   // Where the morph ends: the node's full dims and the canvas point its center

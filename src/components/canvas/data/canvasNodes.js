@@ -5,6 +5,8 @@
  */
 import { getNodeDimensions } from '../../../utils.js';
 import { getTextMetricsVersion } from '../../../services/textMeasurement.js';
+import useGraphStore from '../../../store/graphStore.js';
+import { listLineCount } from '../formats/views/listRows.js';
 
 export function computeCanvasNodes(ctx) {
   const {
@@ -15,10 +17,14 @@ export function computeCanvasNodes(ctx) {
   const prevMap = prevNodesRef.current;
   const newMap = new Map();
   const result = [];
+  // A node drawn as a List is as tall as its list (formats/views), read from its web.
+  let storeState = null;
+  const listLinesOf = (prototypeId) => listLineCount(storeState || (storeState = useGraphStore.getState()), prototypeId);
 
   for (const [id, instance] of instances) {
     const prototype = nodePrototypesMap.get(instance.prototypeId);
     if (!prototype) continue;
+    const viewRowCount = instance.view === 'list' ? listLinesOf(instance.prototypeId) : undefined;
 
     const cached = imageCacheMap[instance.prototypeId];
     const effectiveThumb = (cached && !prototype.thumbnailSrc)
@@ -73,6 +79,8 @@ export function computeCanvasNodes(ctx) {
       prev.imageLoading === imageLoading &&
       prev.imageMissing === imageMissing &&
       prev.description === prototype.description &&
+      prev.view === instance.view &&
+      prev.viewRowCount === viewRowCount &&
       prev.definitionGraphIds === prototype.definitionGraphIds) {
       result.push(prev);
       newMap.set(id, prev);
@@ -88,6 +96,7 @@ export function computeCanvasNodes(ctx) {
         imageAspectRatio: effectiveAspect,
         imageLoading,
         imageMissing,
+        ...(viewRowCount !== undefined ? { viewRowCount } : {}),
       };
       result.push(node);
       newMap.set(id, node);
@@ -126,7 +135,7 @@ export function computeBaseDims(ctx) {
   // imageAspectRatio, which drives node height and can arrive after the thumbnail.
   // One builder because the eviction sweep below has to produce the identical
   // string — two hand-written copies would silently drift.
-  const keyFor = (n) => `${n.prototypeId}-${n.name}-${n.thumbnailSrc || 'noimg'}-${n.imageAspectRatio ?? 'noar'}-${n.imageLoading ? 'loading' : 'idle'}-${n.imageMissing ? 'missing' : 'ok'}-${tsFontSize}-${tsLineSpacing}-${tsNodeScale}-${n.sizeMul || 1}`;
+  const keyFor = (n) => `${n.prototypeId}-${n.name}-${n.thumbnailSrc || 'noimg'}-${n.imageAspectRatio ?? 'noar'}-${n.imageLoading ? 'loading' : 'idle'}-${n.imageMissing ? 'missing' : 'ok'}-${tsFontSize}-${tsLineSpacing}-${tsNodeScale}-${n.sizeMul || 1}-${n.view || ''}-${n.viewRowCount ?? ''}-${n.view === 'text' ? (n.description || '') : ''}`;
 
   for (const n of nodes) {
     const cacheKey = keyFor(n);
