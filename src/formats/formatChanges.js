@@ -222,6 +222,19 @@ export const FORMAT_CHANGES = [
       { on: 'root', inside: 'metadata', key: 'minReaderVersion' }
     ],
     fixture: 'format-tracking.redstring'
+  },
+  {
+    revision: 16,
+    id: 'canvas-views',
+    date: '2026-12-29',
+    release: '1.1.0',
+    version: '4.1.0',
+    summary: 'A node can be drawn as Text, Image or List (redstring:view on an instance, per placement); a web keeps the order its List shows (redstring:listOrder).',
+    fields: [
+      { on: 'instance', key: 'redstring:view' },
+      { on: 'graph', key: 'redstring:listOrder' }
+    ],
+    fixture: 'canvas-views.redstring'
   }
 ];
 

@@ -177,5 +177,13 @@ export const SAMPLES = {
     const state = withInstance(baseState(), 'g-main', 'i-a', { sizeMul: 2, labels: { formula: 'P' } });
     withGroup(state, 'g-def', formulaGroup({ format: 'formula', formulaSize: 1.25 }));
     return { state };
+  },
+
+  'canvas-views': () => {
+    // Pressure drawn as a List of its web, in the order Area, Force.
+    const state = withInstance(baseState(), 'g-main', 'i-a', { view: 'list' });
+    withInstance(state, 'g-main', 'i-b', { view: 'text' });
+    state.graphs.get('g-def').listOrder = ['i-d-c', 'i-d-b'];
+    return { state };
   }
 };

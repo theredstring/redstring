@@ -462,7 +462,7 @@ function NodeCanvas() {
   const loadingImagesMap = usePickedEntries(useImageCache, 'loading', activeProtoIds);
   const failedImagesMap = usePickedEntries(useImageCache, 'failed', activeProtoIds);
 
-  const { hydratedNodes } = useActiveGraphData({
+  const { hydratedNodes, listViewRev } = useActiveGraphData({
     activeGraph, activeGraphId, activeGraphInstances, graphsMap, imageCacheMap, nodePrototypesMap,
     storeActions,
   });
@@ -494,7 +494,7 @@ function NodeCanvas() {
   const nodes = useMemo(() => computeCanvasNodes({
     failedImagesMap, imageCacheMap, instances, loadingImagesMap, nodePrototypesMap, prevNodesListRef,
     prevNodesRef,
-  }), [instances, nodePrototypesMap, imageCacheMap, loadingImagesMap, failedImagesMap]);
+  }), [instances, nodePrototypesMap, imageCacheMap, loadingImagesMap, failedImagesMap, listViewRev]);
 
   const edges = useMemo(() => {
     if (!graphEdgeIds || !edgesMap) return [];

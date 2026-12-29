@@ -7,12 +7,14 @@
  * New Formula, the same as the canvas right-click's, placed where the plus
  * sign is. New Thing Group: choose a Thing and which Web of it opens there
  * (thingGroupPrompt/); the plus sign waits meanwhile, then becomes it. And,
+ * New in a view: a grid of the views (formats/views); a Thing made after it is
+ * shown in the one chosen, and Formula is New Formula. And,
  * last, while something is copied: Paste, as the right-click's, centred there;
  * one Thing copied, the plus sign morphs into it as it does into a chosen Thing;
  * more, they grow out of it (spawn/nodeSpawn.js).
  */
 import { useEffect, useRef, useState } from 'react';
-import { ClipboardPaste, Sigma } from 'lucide-react';
+import { ClipboardPaste, LayoutGrid, Sigma } from 'lucide-react';
 import GraphStar from './graphStarIcon.js';
 import useGraphStore from '../../../store/graphStore.js';
 import useCanvasUIStore from '../../../store/canvasUIStore.js';
@@ -25,6 +27,8 @@ import { setActionHover, clearActionHoverIf } from '../../../utils/canvas/action
 import { openFormulaComposer } from '../formats/formatsStore.js';
 import { selectPasted } from '../formats/formula/formulaSelection.js';
 import { openThingGroupPrompt } from '../thingGroupPrompt/thingGroupPrompt.js';
+import { openViewPicker } from '../formats/views/viewPicker.js';
+import { plusSignViewPick } from '../formats/views/plusSignView.js';
 
 const BUBBLE_SHARE = 0.54; // diameter, of the plus sign's
 const GAP_SHARE = 0.22; // between the plus and a bubble, of the plus sign's size
@@ -197,6 +201,13 @@ export default function PlusSignBubbles({ plusSign, setPlusSign, clipboardRef, h
     openThingGroupPrompt();
   };
 
+  const newInView = () => {
+    const at = plusSign.clientX != null
+      ? { x: plusSign.clientX, y: plusSign.clientY }
+      : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    openViewPicker({ mode: 'new', at, onPick: (view) => plusSignViewPick(view, { setPlusSign, newFormula }) });
+  };
+
   return (
     <g transform={`translate(${plusSign.x}, ${plusSign.y})`}>
       <Bubble
@@ -221,9 +232,20 @@ export default function PlusSignBubbles({ plusSign, setPlusSign, clipboardRef, h
         gestureBlockRef={gestureBlockRef}
         isPanningOrZoomingRef={isPanningOrZoomingRef}
       />
+      <Bubble
+        index={2}
+        plusSize={plusSize}
+        scale={scale}
+        shown={shown}
+        icon={LayoutGrid}
+        label="Add in a View"
+        onActivate={newInView}
+        gestureBlockRef={gestureBlockRef}
+        isPanningOrZoomingRef={isPanningOrZoomingRef}
+      />
       {pasteLabel && (
         <Bubble
-          index={2}
+          index={3}
           plusSize={plusSize}
           scale={scale}
           shown={shown}
