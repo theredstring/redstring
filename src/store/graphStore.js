@@ -32,9 +32,10 @@ const produce = (arg1, arg2) => {
 import { v4 as uuidv4 } from 'uuid';
 import { NODE_WIDTH, NODE_HEIGHT, NODE_DEFAULT_COLOR, isExclusivePanelMode, ZOOM_BAR_POSITIONS, DEFAULT_ZOOM_BAR_POSITION } from '../constants.js';
 import { getFileStatus, restoreLastSession, clearSession, notifyChanges } from './fileStorage.js';
-import { importFromRedstring, PERSISTED_STORE_KEYS, WRITTEN_STORE_KEYS } from '../formats/redstringFormat.js';
+import { importFromRedstring, PERSISTED_STORE_KEYS, WRITTEN_STORE_KEYS, seedUniverseThing } from '../formats/redstringFormat.js';
 import { userDataCounts } from '../formats/userDataCounts.js';
 import { mergeUniverses } from '../formats/mergeUniverses.js';
+import { isUniverseId, mintUniverseId, homeGraphIdOf } from '../formats/universeIdentity.js';
 import { restoreFormulaParts } from '../components/canvas/formats/formula/formulaParts.js';
 import { MAX_LAYOUT_SCALE_MULTIPLIER } from '../services/graphLayoutService.js';
 import {
@@ -449,6 +450,38 @@ const materializeTypeLadder = (draft, node, dimension) => {
   const walked = typeLadderFor(node.id, (id) => draft.nodePrototypes.get(id));
   if (walked) chains[dimension] = walked;
   return chains[dimension];
+};
+
+/**
+ * Gives the universe in an Immer draft its universe Thing, when it has an id,
+ * webs and no Thing yet. Built on a plain copy (seedUniverseThing works on
+ * plain state, in the shape the file reads back) and set into the draft.
+ */
+const seedUniverseThingInDraft = (draft) => {
+  if (!isUniverseId(draft.universeId)) return;
+  if (draft.universeThingId && draft.nodePrototypes.has(draft.universeThingId)) return;
+  const plain = {
+    universeId: draft.universeId,
+    graphs: new Map(current(draft.graphs)),
+    nodePrototypes: new Map(current(draft.nodePrototypes)),
+    edges: draft.edges instanceof Map ? new Map(current(draft.edges)) : new Map(),
+    openGraphIds: [...(draft.openGraphIds || [])],
+    savedNodeIds: new Set()
+  };
+  try {
+    if (!seedUniverseThing(plain)) return;
+  } catch (e) {
+    console.warn('[graphStore] Could not make the universe Thing:', e);
+    return;
+  }
+  const thing = plain.nodePrototypes.get(plain.universeThingId);
+  const homeId = thing?.definitionGraphIds?.[0];
+  if (!thing || !homeId || !plain.graphs.has(homeId)) return;
+  draft.nodePrototypes.set(thing.id, thing);
+  const home = plain.graphs.get(homeId);
+  // As the store holds every web (sanitizeStoreStateReferences).
+  draft.graphs.set(homeId, Array.isArray(home.edgeIds) ? home : { ...home, edgeIds: [] });
+  draft.universeThingId = thing.id;
 };
 
 const seedTypeRung = (draft, prototypeId) => {
@@ -7164,6 +7197,11 @@ const useGraphStore = create(saveCoordinatorMiddleware((set, get, api) => {
         // Ensure reference change for persistence
         draft.savedNodeIds = new Set(draft.savedNodeIds);
 
+        // A universe's first web is when it has something to stand for: it
+        // gets its universe Thing in the same change, so the save that writes
+        // the web writes the Thing too (universeIdentity.js).
+        seedUniverseThingInDraft(draft);
+
         console.log(`[Store] Created and activated new empty graph: ${newGraphId} ('${newGraphName}') defined by prototype ${definingPrototypeId}.`);
       }));
       return newGraphId; // Return the actual graph ID that was created
@@ -9504,6 +9542,8 @@ const useGraphStore = create(saveCoordinatorMiddleware((set, get, api) => {
       // source (the fixpoint below), so removing an import still takes it.
       for (const prototype of draft.nodePrototypes.values()) {
         if (referencedPrototypeIds.has(prototype.id)) continue;
+        // The universe Thing is kept below, without vouching for its home web.
+        if (prototype.id === draft.universeThingId) continue;
         if (prototype.semanticMetadata?.ontology?.source || prototype.semanticMetadata?.ontologySource) continue;
         if (!Array.isArray(prototype.definitionGraphIds)) continue;
         if (prototype.definitionGraphIds.some((graphId) => draft.graphs.get(graphId)?.instances?.size > 0)) {
@@ -9648,6 +9688,16 @@ const useGraphStore = create(saveCoordinatorMiddleware((set, get, api) => {
           if (draft.graphs.has(graphId)) referencedGraphIds.add(graphId);
         });
       });
+
+      // The Thing that stands for the universe, and its home web, are never
+      // collected. Kept here, after everything else is reached, so that being
+      // in the home web doesn't keep a Thing that would otherwise go: its
+      // placement there goes with it (below).
+      if (draft.universeThingId && draft.nodePrototypes.has(draft.universeThingId)) {
+        referencedPrototypeIds.add(draft.universeThingId);
+        const homeGraphId = homeGraphIdOf(draft);
+        if (homeGraphId) referencedGraphIds.add(homeGraphId);
+      }
 
       // Step 3: Remove orphaned prototypes
       const orphanedPrototypes = [];
@@ -9978,7 +10028,23 @@ const useGraphStore = create(saveCoordinatorMiddleware((set, get, api) => {
           console.warn('[graphStore] Failed to keep the panel during load:', e);
         }
 
+        // Every universe has an id (universeIdentity.js). One read from a file
+        // has it already; a new, empty universe gets one here. All three are set
+        // either way: a key left out would keep the previous universe's.
+        if (!isUniverseId(storeState.universeId)) storeState.universeId = mintUniverseId();
+        if (!storeState.universeThingId || !storeState.nodePrototypes?.has?.(storeState.universeThingId)) storeState.universeThingId = null;
+        if (!isUniverseId(storeState.universeDerivedFrom)) storeState.universeDerivedFrom = null;
+        // The Thing that stands for the universe, made on load for a universe
+        // that has webs and none yet. Opening doesn't save it; the next save does.
+        try {
+          seedUniverseThing(storeState);
+        } catch (e) {
+          console.warn('[graphStore] Could not make the universe Thing during load:', e);
+        }
+        delete storeState._fileTitle;
+
         sanitizeStoreStateReferences(storeState);
+
 
         // Upgrade: equations whose definitions lost their parentheses get them back.
         const upgradedFormulas = restoreFormulaParts(storeState);
@@ -10330,6 +10396,10 @@ const useGraphStore = create(saveCoordinatorMiddleware((set, get, api) => {
       // Keyed by prototype id, so it means nothing once the prototypes are gone.
       mergeDismissals: {},
       syncedDocumentIds: null,
+      // Another universe from here on: its own id, and no Thing until it has a web.
+      universeId: mintUniverseId(),
+      universeThingId: null,
+      universeDerivedFrom: null,
         isUniverseLoaded: false,
         isUniverseLoading: false,
         universeLoadingError: null,

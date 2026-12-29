@@ -222,6 +222,16 @@ export const FORMAT_CHANGES = [
       { on: 'root', inside: 'metadata', key: 'minReaderVersion' }
     ],
     fixture: 'format-tracking.redstring'
+  },
+  {
+    revision: 16,
+    id: 'universe-identity',
+    date: '2026-12-29',
+    release: '1.1.0',
+    version: '4.1.0',
+    summary: 'A universe has an id: the root universe block ({ @id, redstring:thing, prov:wasDerivedFrom }) names it, the Thing that stands for it and the universe it was copied from. The root @id and every Thing\'s skos:inScheme are its IRI, not the shared urn:redstring:scheme. Older files get an id derived from metadata.created and universeSlug when read (universeIdentity.js).',
+    fields: [{ on: 'root', key: 'universe' }],
+    fixture: 'universe-identity.redstring'
   }
 ];
 

@@ -139,8 +139,11 @@ describe('useGraphStore', () => {
 
             const state = useGraphStore.getState();
 
-            // Graph with its placed instances
-            expect(state.graphs.size).toBe(1);
+            // Graph with its placed instances, beside the universe Thing's home
+            // web, which the load makes (universeIdentity.js)
+            expect(state.graphs.size).toBe(2);
+            expect(state.universeThingId).toBeTruthy();
+            expect(state.nodePrototypes.get(state.universeThingId).definitionGraphIds).toHaveLength(1);
             const graph = state.graphs.get('g1');
             expect(graph.name).toBe('Graph g1');
             expect(Array.from(graph.instances.keys())).toEqual(['i1', 'i2']);

@@ -47,6 +47,7 @@
  */
 
 import { duplicatePairKey, splitDuplicatePairKey } from './duplicatePairKey.js';
+import { withoutUniverseThing } from './universeIdentity.js';
 import { resolveLinkState, LINK_STATES } from './linkState.js';
 import { isSeededChain } from '../wizard/tools/utils/abstractionSpec.js';
 
@@ -263,6 +264,9 @@ function mergeGraph(base, incoming) {
 
 export function mergeUniverses(base, incoming, options = {}) {
   const { foldSameAs = true } = options;
+  // Another universe's own Thing and home web stay behind: what it's made of
+  // comes in, not a second Thing standing for a universe (universeIdentity.js).
+  incoming = withoutUniverseThing(incoming, { keepThingId: base?.universeThingId || null });
   const merged = {
     graphs:               new Map(base.graphs     || new Map()),
     nodePrototypes:       new Map(base.nodePrototypes || new Map()),

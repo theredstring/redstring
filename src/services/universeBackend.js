@@ -17,6 +17,7 @@ import { persistentAuth } from '../backend/auth/index.js';
 import { SemanticProviderFactory } from '../backend/git/index.js';
 import startupCoordinator from './startupCoordinator.js';
 import { exportToRedstring, importFromRedstring, downloadRedstringFile, validateFormatVersion, getRedstringStats } from '../formats/redstringFormat.js';
+import { deriveNewUniverse, nameUniverseThing } from '../formats/universeIdentity.js';
 import { syncMerge, summarizeSide, documentChanged } from '../formats/syncMerge.js';
 import { planMerge, mergeOntoCanvas, bringInRemote, primeImageRefs } from './remoteMerge.js';
 import { slotsHaveEqualKnowledge } from './semanticHash.js';
@@ -8842,6 +8843,9 @@ class UniverseBackend {
 
     const { storeState } = importFromRedstring(exportToRedstring(state));
     if (!storeState) throw new Error('This universe could not be copied.');
+    // The copy is another universe: a new id, the original recorded as where
+    // it came from, and its own universe Thing. Every other Thing keeps its id.
+    deriveNewUniverse(storeState);
 
     // Saved from the first moment, with no file or repo to choose first. On iOS
     // and Android that's the managed file; elsewhere the browser-backed shell
@@ -8853,6 +8857,8 @@ class UniverseBackend {
         ? { enableGit: false, enableLocal: true }
         : { enableGit: false, enableLocal: false, sourceOfTruth: SOURCE_OF_TRUTH.BROWSER })
     });
+    nameUniverseThing(storeState, created.name);
+    storeState._fileTitle = created.name; // names the Thing the load makes, if it had none
     // A page booted on a link never started autosave: there was nothing to save.
     await this.ensureSaveCoordinator();
     this.storeOperations.loadUniverseFromFile({ ...storeState, _universeSlug: created.slug });

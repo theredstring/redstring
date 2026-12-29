@@ -177,5 +177,25 @@ export const SAMPLES = {
     const state = withInstance(baseState(), 'g-main', 'i-a', { sizeMul: 2, labels: { formula: 'P' } });
     withGroup(state, 'g-def', formulaGroup({ format: 'formula', formulaSize: 1.25 }));
     return { state };
+  },
+
+  // A copy of another universe, with the Thing that stands for it and its home web.
+  'universe-identity': () => {
+    const state = baseState();
+    state.universeId = '5a3e6f9c-1d2b-4c8e-9f70-1b2c3d4e5f60';
+    state.universeDerivedFrom = '0f1e2d3c-4b5a-4968-8776-655443322110';
+    state.universeThingId = 'p-universe';
+    state.nodePrototypes.set('p-universe', {
+      id: 'p-universe', name: 'Sample universe', description: '', color: '#8B0000', definitionGraphIds: ['g-home'], abstractionChains: {}
+    });
+    state.graphs.set('g-home', {
+      id: 'g-home',
+      name: 'Sample universe',
+      description: '',
+      definingNodeIds: ['p-universe'],
+      edgeIds: [],
+      instances: new Map([['i-home-web', { id: 'i-home-web', prototypeId: 'p-web', x: 0, y: 0, scale: 1 }]])
+    });
+    return { state };
   }
 };

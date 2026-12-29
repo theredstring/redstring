@@ -19,6 +19,7 @@ import { normalizeName } from '../../druid/names.js';
 
 const values = (x) => (x instanceof Map ? [...x.values()] : Array.isArray(x) ? x : Object.values(x || {}));
 const keys = (x) => (x instanceof Map ? [...x.keys()] : Object.keys(x || {}));
+const entries = (x) => (x instanceof Map ? [...x.entries()] : Object.entries(x || {}));
 
 /** What the store holds, as plain sets of ids, for a before and after. */
 export function snapshotOf(st) {
@@ -37,10 +38,16 @@ const failed = (result) => !result || Boolean(result.error || result.locked || r
  * @param {Object} run       { subject, events, calls, ms }
  */
 export function measureWizard(st, before, { subject, events, calls = 0, ms = 0 }) {
-  const newGraphs = keys(st.graphs).filter(id => !before.graphs.has(id));
+  // The universe's own Thing and home web are the store's, not the wizard's
+  // (universeIdentity.js): a universe's first web makes them.
+  const homeId = st.universeThingId ? (st.nodePrototypes.get?.(st.universeThingId) ?? st.nodePrototypes[st.universeThingId])?.definitionGraphIds?.[0] : null;
+  const newGraphs = keys(st.graphs).filter(id => !before.graphs.has(id) && id !== homeId);
   const newEdges = keys(st.edges).filter(id => !before.edges.has(id));
   const placed = new Map();
-  for (const g of values(st.graphs)) for (const inst of values(g.instances)) placed.set(inst.id, inst.prototypeId);
+  for (const [gid, g] of entries(st.graphs)) {
+    if (gid === homeId) continue;
+    for (const inst of values(g.instances)) placed.set(inst.id, inst.prototypeId);
+  }
   const things = [...new Set([...placed.values()])].filter(id => !before.protos.has(id));
   const nameOf = (pid) => st.nodePrototypes.get?.(pid)?.name ?? st.nodePrototypes[pid]?.name ?? '';
 
