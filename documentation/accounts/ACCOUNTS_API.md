@@ -59,6 +59,16 @@ Slugs: `^[a-z0-9][a-z0-9-]{0,63}$`. Upload errors: `412 changed_elsewhere`,
 After Checkout or the portal the browser comes back to the app with
 `?billing=success|cancelled|portal`.
 
+## Trying it locally
+
+With redstring-cloud checked out next to this repo (or `REDSTRING_CLOUD_DIR`
+pointing at it) and `npm ci` run in both:
+
+    npm run dev:accounts
+
+starts the test server with fake Google, GitHub and Stripe, starts the app
+against it and opens the browser. Ctrl-C stops both.
+
 ## Tests
 
 `test/services/accounts/` covers the client alone. `test/e2e/accounts/`

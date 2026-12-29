@@ -9,8 +9,8 @@ import {
   deleteCloudCopy, cloudSlugFor, loadConfig
 } from '../../services/accounts/accountsClient.js';
 import { describeAccountError } from '../../services/accounts/accountReturn.js';
-import { PROVIDER_NAMES, FALLBACK_PLANS, planSummary, planExtra, priceLabel } from '../accounts/accountText.js';
-import { formatBytes } from '../../utils/formatBytes.js';
+import { PROVIDER_NAMES, FALLBACK_PLANS, planSummary, planExtra, planTitle } from '../accounts/accountText.js';
+import { formatBytes, formatLimit } from '../../utils/formatBytes.js';
 import useGraphStore from '../../store/graphStore.js';
 import { exportToRedstring } from '../../formats/redstringFormat.js';
 import universeBackend from '../../services/universeBackend.js';
@@ -83,7 +83,7 @@ const SignedOut = ({ providers, plans, onError }) => (
     <hr className="settings-section-divider" />
     <div className="settings-section-subtitle">Plans</div>
     {plans.map((plan) => (
-      <Row key={plan.id} title={`${plan.name} · ${priceLabel(plan)}`} description={[planSummary(plan), planExtra(plan)].filter(Boolean).join('. ')} />
+      <Row key={plan.id} title={planTitle(plan)} description={[planSummary(plan), planExtra(plan)].filter(Boolean).join('. ')} />
     ))}
   </>
 );
@@ -200,7 +200,7 @@ const AccountSection = () => {
       <div className="settings-section-subtitle">Plan</div>
       <Row
         title={`${plan.name}${plan.status === 'past_due' ? ' (payment due)' : ''}`}
-        description={`${formatBytes(usage.bytes)} of ${formatBytes(plan.max_bytes)} used · ${usage.universes} ${usage.universes === 1 ? 'universe' : 'universes'}${plan.max_universes != null ? ` of ${plan.max_universes}` : ''}${plan.renews_at ? ` · renews ${new Date(plan.renews_at).toLocaleDateString()}` : ''}`}
+        description={`${formatBytes(usage.bytes) || '0 MB'} of ${formatLimit(plan.max_bytes)} used · ${usage.universes} ${usage.universes === 1 ? 'universe' : 'universes'}${plan.max_universes != null ? ` of ${plan.max_universes}` : ''}${plan.renews_at ? ` · renews ${new Date(plan.renews_at).toLocaleDateString()}` : ''}`}
       >
         {plan.has_billing_account && config?.billing && button('Manage billing', () => run('portal', openBillingPortal), { disabled: !!busy })}
       </Row>
@@ -211,7 +211,7 @@ const AccountSection = () => {
         </div>
       )}
       {canBuy && plans.filter((p) => p.id !== 'free').map((p) => (
-        <Row key={p.id} title={`${p.name} · ${priceLabel(p)}`} description={[planSummary(p), planExtra(p)].filter(Boolean).join('. ')}>
+        <Row key={p.id} title={planTitle(p)} description={[planSummary(p), planExtra(p)].filter(Boolean).join('. ')}>
           {button(p.for_sale ? `Get ${p.name}` : 'Not yet', () => run(`buy-${p.id}`, () => startCheckout(p.id)), { disabled: !p.for_sale || !!busy })}
         </Row>
       ))}

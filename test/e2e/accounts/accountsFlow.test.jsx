@@ -171,7 +171,7 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     const token = await getSecret(accounts.SESSION_SECRET);
     render(<AccountSection />);
     expect(await screen.findByText('Ada Test')).toBeTruthy();
-    expect(await screen.findByText(/of 150(\.0)? MB used/)).toBeTruthy();
+    expect(await screen.findByText(/of 50 MB used/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));

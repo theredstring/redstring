@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+#
+# Try accounts locally: starts the Redstring Cloud test server (fake Google,
+# GitHub and Stripe, local database and storage) and this app pointed at it,
+# then opens the browser. Nothing leaves your machine. Ctrl-C stops both.
+#
+#   npm run dev:accounts
+#
+# The server is the private redstring-cloud repo. It's looked for next to this
+# one (../redstring-cloud); set REDSTRING_CLOUD_DIR to use another folder.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+APP_DIR="$PWD"
+CLOUD_DIR="${REDSTRING_CLOUD_DIR:-$APP_DIR/../redstring-cloud}"
+SERVER_PORT=8788
+APP_PORT=4001
+SERVER_URL="http://localhost:$SERVER_PORT"
+APP_URL="http://localhost:$APP_PORT"
+LOG_DIR="${TMPDIR:-/tmp}/redstring-dev-accounts"
+mkdir -p "$LOG_DIR"
+SERVER_LOG="$LOG_DIR/server.log"
+
+red() { printf '\033[31m%s\033[0m\n' "$*"; }
+bold() { printf '\033[1m%s\033[0m\n' "$*"; }
+fail() { red "✗ $*"; exit 1; }
+
+# --- Checks ----------------------------------------------------------------
+[ -d "$CLOUD_DIR" ] || fail "No accounts server at $CLOUD_DIR. Put redstring-cloud next to this repo, or run with REDSTRING_CLOUD_DIR=/path/to/redstring-cloud."
+[ -f "$CLOUD_DIR/wrangler.e2e.toml" ] || fail "$CLOUD_DIR doesn't look like redstring-cloud (no wrangler.e2e.toml)."
+[ -d "$CLOUD_DIR/node_modules" ] || fail "The server's packages aren't installed. Run: (cd \"$CLOUD_DIR\" && npm ci)"
+[ -d "$APP_DIR/node_modules" ] || fail "This app's packages aren't installed. Run: npm ci"
+
+port_busy() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
+port_busy "$SERVER_PORT" && fail "Port $SERVER_PORT is already in use (another accounts server?). Stop it and try again."
+port_busy "$APP_PORT" && fail "Port $APP_PORT is already in use (another Redstring dev server?). Sign-in only returns to $APP_URL, so stop it and try again."
+
+# --- Stop both on exit -----------------------------------------------------
+PIDS=()
+cleanup() {
+  trap - INT TERM EXIT
+  echo
+  bold "Stopping…"
+  for pid in "${PIDS[@]:-}"; do
+    [ -n "$pid" ] && kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+  done
+  wait 2>/dev/null || true
+}
+trap cleanup INT TERM EXIT
+
+# Run a command in its own process group, so Ctrl-C stops everything it starts.
+start_group() {
+  if command -v setsid >/dev/null 2>&1; then setsid "$@" & else set -m; "$@" & set +m; fi
+  PIDS+=("$!")
+}
+
+# --- Server ----------------------------------------------------------------
+export WRANGLER_SEND_METRICS=false
+bold "Preparing the local accounts database…"
+(cd "$CLOUD_DIR" && echo y | npm run --silent db:migrate:e2e >"$LOG_DIR/migrate.log" 2>&1) \
+  || fail "Database setup failed. Details: $LOG_DIR/migrate.log"
+
+bold "Starting the accounts server on $SERVER_URL…"
+start_group bash -c "cd \"$CLOUD_DIR\" && exec npm run --silent dev:e2e >\"$SERVER_LOG\" 2>&1"
+
+for _ in $(seq 1 60); do
+  curl -fsS "$SERVER_URL/health" >/dev/null 2>&1 && break
+  sleep 1
+done
+curl -fsS "$SERVER_URL/health" >/dev/null 2>&1 || fail "The accounts server didn't start within a minute. Details: $SERVER_LOG"
+
+FREE_MB=$(curl -fsS "$SERVER_URL/v1/config" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const p=JSON.parse(s).plans.find(x=>x.id==="free");console.log(Math.round(p.max_bytes/1048576))}catch{console.log("?")}})')
+
+# --- App -------------------------------------------------------------------
+bold "Starting Redstring on $APP_URL…"
+start_group bash -c "cd \"$APP_DIR\" && VITE_ACCOUNTS_URL=\"$SERVER_URL\" exec npx vite --port $APP_PORT --strictPort"
+
+for _ in $(seq 1 90); do
+  curl -fsS "$APP_URL" >/dev/null 2>&1 && break
+  sleep 1
+done
+curl -fsS "$APP_URL" >/dev/null 2>&1 || fail "Redstring didn't start within 90 seconds."
+
+if command -v open >/dev/null 2>&1; then open "$APP_URL"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$APP_URL" >/dev/null 2>&1; fi
+
+echo
+bold "Ready: $APP_URL"
+cat <<EOF
+
+  Settings › Account (or onboarding, after the download step):
+    Continue with Google or GitHub opens a fake sign-in page.
+    Pick "Continue as Ada" or "Continue as Bob" (two separate test people).
+    "Cancel" tests a cancelled sign-in.
+
+  To link: sign in with Google, then press Link next to GitHub in
+  Sign-in methods. A GitHub test person who already has their own account
+  shows the "already signs in to a different account" refusal.
+
+  Free plan on this server: ${FREE_MB} MB.
+  Checkout can't be clicked through by hand here (the fake checkout uses
+  Stripe's real address); the automated tests cover paying.
+
+  Server log: $SERVER_LOG
+  Ctrl-C stops both.
+
+EOF
+
+wait

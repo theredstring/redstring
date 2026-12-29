@@ -20,7 +20,7 @@ beforeEach(() => {
   __setAccountsUrlForTests('https://accounts.example.test');
   __resetAccountsForTests({ open: () => {} });
   useAccountStore.setState({ status: 'signed-out', me: null, config: { providers: ['google', 'github'], billing: true, plans: [
-    { id: 'free', name: 'Free', max_universes: 1, max_bytes: 150 * 1024 * 1024, price_label: 'Free' },
+    { id: 'free', name: 'Free', max_universes: 1, max_bytes: 50 * 1024 * 1024, price_label: 'Free' },
     { id: 'cloud', name: 'Cloud', max_universes: null, max_bytes: 5 * 1024 ** 3, price_label: '$5 a month' },
     { id: 'pro', name: 'Pro', max_universes: null, max_bytes: 10 * 1024 ** 3, price_label: null },
   ] }, notice: null, busy: null });

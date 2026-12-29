@@ -3,7 +3,7 @@ import { CheckCircle, AlertCircle } from 'lucide-react';
 import PanelIconButton from '../shared/PanelIconButton.jsx';
 import useAccountStore from '../../services/accounts/accountStore.js';
 import { startSignIn, loadConfig } from '../../services/accounts/accountsClient.js';
-import { PROVIDER_NAMES, FALLBACK_PLANS, planSummary, planExtra, priceLabel } from '../accounts/accountText.js';
+import { PROVIDER_NAMES, FALLBACK_PLANS, planSummary, planExtra, planTitle } from '../accounts/accountText.js';
 
 /**
  * Onboarding: the optional account page, after Get the App.
@@ -111,7 +111,7 @@ const AccountStep = ({ theme, isCompactLayout, hubCard, hubActions, primaryCta, 
                 <div key={plan.id} style={{ minWidth: 0 }}>
                   {hubCard({
                     icon: null,
-                    title: `${plan.name} · ${priceLabel(plan)}`,
+                    title: planTitle(plan),
                     description: [planSummary(plan), planExtra(plan)].filter(Boolean).join('. ')
                   })}
                 </div>
