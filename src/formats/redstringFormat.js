@@ -28,6 +28,10 @@ import { hasRedstringMarkers, notARedstringDocument } from './documentShape.js';
 import { partitionLinksByState } from './linkState.js';
 import { sanitizeImportedState, stripSecretFields } from './sanitizeImported.js';
 import { vlog } from '../utils/verboseLog.js';
+import {
+  LEGACY_SCHEME_IRI, UNIVERSE_BLOCK_KEY, universeIri, universeBlockFor, universeThingOf,
+  readUniverseBlock, legacyUniverseId, mintUniverseId, ensureUniverseThing
+} from './universeIdentity.js';
 
 // Current format version: the version of the newest record in the format
 // change ledger (formatChanges.js). It is never edited here.
@@ -769,7 +773,12 @@ export const PERSISTED_STORE_KEYS = [
   'wizardPlansByConversation',
   'wizardGoalsByConversation',
   'mergeDismissals',
-  'universeCreatedAt'
+  'universeCreatedAt',
+  // The universe's own identity (universeIdentity.js): its id (also its SKOS
+  // scheme), the Thing that stands for it, and the universe it was copied from.
+  'universeId',
+  'universeThingId',
+  'universeDerivedFrom'
 ];
 
 /** In PERSISTED_STORE_KEYS but never written to the file: the person's view. */
@@ -896,8 +905,12 @@ export const getRedstringStats = (data) => {
   return { nodeCount, graphCount, connectionCount, instanceCount };
 };
 
-/** The SKOS scheme the universe is, which every Thing is in (P2.4). One per file. */
-const SCHEME_IRI = 'urn:redstring:scheme';
+/**
+ * The SKOS scheme the universe is, which every Thing is in (P2.4). One per
+ * file: the universe's own IRI (universeIdentity.js). A state with no id yet
+ * writes the old shared scheme, which every file named before universes had ids.
+ */
+const schemeIriOf = (storeState) => universeIri(storeState?.universeId) || LEGACY_SCHEME_IRI;
 
 /**
  * One web, as it's written (without its connections, which the export adds
@@ -1063,7 +1076,7 @@ const exportGraphEntry = (graph, graphId) => {
  * function of its arguments, so the save worker can reuse its bytes while
  * they're unchanged (exportCache.js).
  */
-const exportPrototypeEntry = (prototype, id, saved, broader, nowIso) => {
+const exportPrototypeEntry = (prototype, id, saved, broader, nowIso, schemeIri = LEGACY_SCHEME_IRI) => {
   const entry = {
     // RDF Schema typing — prototype is a class AND a SKOS concept (P2.4).
     // skos:Concept is the load-bearing standards type; the rest is overlay.
@@ -1077,7 +1090,7 @@ const exportPrototypeEntry = (prototype, id, saved, broader, nowIso) => {
     // SKOS concept properties (P2.4) — the register that survives the strip test
     "skos:prefLabel": prototype.name,
     "skos:altLabel": prototype.conjugation || undefined,
-    "skos:inScheme": { "@id": SCHEME_IRI },
+    "skos:inScheme": { "@id": schemeIri },
 
     // Redstring core properties (NEVER override these)
     "name": prototype.name,
@@ -1574,8 +1587,13 @@ export const exportToRedstring = (storeState, userDomain = null, { emitV4 = EMIT
     spatialGraphs[graphId] = piece('graph', graphId, inputs, build);
   });
 
-  // The file's title names the web it opens on: the first open one.
+  // The file's title is the universe Thing's name; before a universe has a
+  // Thing, it names the web the universe opens on: the first open one.
   const firstOpenGraph = openGraphIds.map((id) => graphs.get(id)).find(Boolean) || null;
+  const universeThing = universeThingOf(storeState);
+  const titled = universeThing || firstOpenGraph;
+  const schemeIri = schemeIriOf(storeState);
+  const universeBlock = universeBlockFor(storeState);
 
   // Three-Layer Architecture: Export Prototypes as Semantic Classes
   const broader = broaderLinks(nodePrototypes);
@@ -1584,8 +1602,8 @@ export const exportToRedstring = (storeState, userDomain = null, { emitV4 = EMIT
     const saved = savedNodeIds.has(id);
     const links = broader.get(String(id)) || null;
     const linksKey = links ? links.map(link => link["@id"]).join('\u0000') : null;
-    prototypeSpace[id] = piece('prototype', id, [prototype, saved, linksKey],
-      (time) => exportPrototypeEntry(prototype, id, saved, links, new Date(time).toISOString()));
+    prototypeSpace[id] = piece('prototype', id, [prototype, saved, linksKey, schemeIri],
+      (time) => exportPrototypeEntry(prototype, id, saved, links, new Date(time).toISOString(), schemeIri));
   });
 
   // Note: abstractionChains are now stored directly on node prototypes
@@ -1612,8 +1630,8 @@ export const exportToRedstring = (storeState, userDomain = null, { emitV4 = EMIT
   const doc = {
     "@context": context,
     // The universe is both Redstring's CognitiveSpace and a SKOS ConceptScheme
-    // (P2.4); SCHEME_IRI is what every prototype's skos:inScheme points at.
-    "@id": SCHEME_IRI,
+    // (P2.4); its IRI is what every prototype's skos:inScheme points at.
+    "@id": schemeIri,
     "@type": ["redstring:CognitiveSpace", "skos:ConceptScheme"],
     "format": `redstring-v${CURRENT_FORMAT_VERSION}`,
     "metadata": {
@@ -1627,8 +1645,8 @@ export const exportToRedstring = (storeState, userDomain = null, { emitV4 = EMIT
       // adopting a same-named file that belongs to a DIFFERENT universe as a
       // save target (which would overwrite it). Absent for pre-stamp files.
       ...(storeState._universeSlug ? { "universeSlug": storeState._universeSlug } : {}),
-      "title": (firstOpenGraph?.name) || "New Thing",
-      "description": (firstOpenGraph?.description) || "",
+      "title": (titled?.name) || "New Thing",
+      "description": (titled?.description) || "",
       "domain": userDomain || null,
       "userURIs": userURIs,
       "semanticWebCompliant": true,
@@ -1708,6 +1726,9 @@ export const exportToRedstring = (storeState, userDomain = null, { emitV4 = EMIT
       return out;
     })(),
 
+    // Who the universe is (universeIdentity.js). Absent until it has an id.
+    ...(universeBlock ? { [UNIVERSE_BLOCK_KEY]: universeBlock } : {}),
+
     // File-root quarantined unknown fields ride back out verbatim (D1/P1.3).
     // undefined is dropped by JSON.stringify, so absent when there is none.
     "_preserved": storeState._preserved
@@ -1752,6 +1773,47 @@ const readNewerFeatures = (doc) => {
     null
   );
   return { unknownFeatures, minReaderVersion };
+};
+
+/**
+ * A universe Thing made at load is written and read once on its own, so it
+ * reaches the store in exactly the shape it'll come back from the file in:
+ * reading the file again is then no change (sync compares the two).
+ */
+const settleUniverseThing = (storeState) => {
+  const thingId = storeState.universeThingId;
+  const thing = thingId ? storeState.nodePrototypes.get(thingId) : null;
+  if (!thing) return;
+  const homeId = thing.definitionGraphIds?.[0];
+  const home = homeId ? storeState.graphs.get(homeId) : null;
+  const alone = {
+    graphs: new Map(home ? [[homeId, home]] : []),
+    nodePrototypes: new Map([[thingId, thing]]),
+    edges: new Map(),
+    openGraphIds: [],
+    savedNodeIds: storeState.savedNodeIds instanceof Set && storeState.savedNodeIds.has(thingId) ? new Set([thingId]) : new Set(),
+    savedGraphIds: new Set()
+  };
+  const { storeState: settled } = importFromRedstring(
+    JSON.parse(JSON.stringify(exportToRedstring(alone, null, { emitV4: EMIT_V4 })))
+  );
+  const settledThing = settled.nodePrototypes.get(thingId);
+  if (settledThing) storeState.nodePrototypes.set(thingId, settledThing);
+  const settledHome = homeId ? settled.graphs.get(homeId) : null;
+  if (settledHome) storeState.graphs.set(homeId, settledHome);
+};
+
+/**
+ * Gives a universe being loaded its universe Thing and home web, when it has
+ * webs and no Thing yet (universeIdentity.js), named what its file calls
+ * itself. Deterministic in the universe's id and contents, so every device
+ * opening the same file makes the same Thing, and the next save writes it.
+ * Mutates the plain state; returns whether it added anything.
+ */
+export const seedUniverseThing = (storeState) => {
+  if (!ensureUniverseThing(storeState, { name: storeState?._fileTitle })) return false;
+  settleUniverseThing(storeState);
+  return true;
 };
 
 /**
@@ -2508,6 +2570,11 @@ export const importFromRedstring = (redstringData, storeActions) => {
         : {}
     };
 
+    // Who the universe is (universeIdentity.js). Read before the root bag is
+    // carried over: a build that predates the block banked it there, and once
+    // this build owns the field again the stale copy must not ride along.
+    const identity = readUniverseBlock(processedData, takeFromPreserved);
+
     // Carry the file-root quarantine bag through (opaque cargo, D1/P1.3)
     if (processedData._preserved) storeState._preserved = processedData._preserved;
 
@@ -2532,6 +2599,22 @@ export const importFromRedstring = (redstringData, storeActions) => {
     if (processedData.metadata?.created) {
       storeState.universeCreatedAt = processedData.metadata.created;
     }
+
+    // An older file has no id: it gets the one derived from what it says about
+    // itself, the same on every device and every side of a sync merge, so
+    // opening it changes nothing. The next save writes it.
+    storeState.universeId = identity.universeId
+      || legacyUniverseId({
+        created: processedData.metadata?.created,
+        slug: processedData.metadata?.universeSlug,
+        graphIds: [...graphsMap.keys()]
+      })
+      || mintUniverseId();
+    storeState.universeThingId = identity.thingId && nodesMap.has(identity.thingId) ? identity.thingId : null;
+    storeState.universeDerivedFrom = identity.derivedFromId;
+    // What the file calls itself, for naming its universe Thing when the store
+    // loads it (seedUniverseThing). Not kept: the store's load drops it.
+    storeState._fileTitle = typeof processedData.metadata?.title === 'string' ? processedData.metadata.title : null;
 
     // Links, image sources and colours from the file: drop the ones no sink
     // should ever receive (see sanitizeImported.js). Render sinks check again.

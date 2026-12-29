@@ -237,7 +237,8 @@ describe('what every file says about itself', () => {
 
   it('lists its features, the revision that wrote it and its minimum reader', () => {
     const doc = exportToRedstring(state());
-    expect(doc.metadata.features).toEqual(['v4-dataset', 'node-size', 'formats-and-labels', 'formula-size']);
+    // Every file a 1.1 build writes names its universe (universe-identity).
+    expect(doc.metadata.features).toEqual(['v4-dataset', 'node-size', 'formats-and-labels', 'formula-size', 'universe-identity']);
     expect(doc.metadata.formatRevision).toBe(LATEST_FORMAT_REVISION);
     expect(doc.metadata.minReaderVersion).toBe('4.0.0');
     expect(doc.format).toBe(`redstring-v${CURRENT_FORMAT_VERSION}`);

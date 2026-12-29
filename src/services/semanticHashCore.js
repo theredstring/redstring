@@ -35,8 +35,10 @@ export function stripKeys(v, excluded) {
 // - metadata                    — doc-level timestamps (created/modified)
 // - redstring:cognitiveProperties — per-prototype, contains lastViewed (new Date())
 // - userInterface / graphLayouts / graphSummaries — UI & derived caches (context-nulled)
+// - skos:inScheme               — which universe a Thing is native to (identity, not knowledge)
 const EXCLUDED_SEMANTIC = [
   'metadata',
+  'skos:inScheme',
   'redstring:cognitiveProperties',
   'userInterface',
   'graphLayouts',
@@ -49,8 +51,21 @@ const EXCLUDED_SEMANTIC = [
  * and triple ordering before hashing. Non-semantic sections (timestamps, UI
  * state, derived caches) are stripped first for stability.
  */
+/**
+ * Who the universe is (its id, scheme and identity block, universeIdentity.js)
+ * isn't what it knows: two copies of one universe, one written before it had
+ * an id and one after, hold the same knowledge.
+ */
+const withoutIdentity = (doc) => {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return doc;
+  const rest = { ...doc };
+  delete rest.universe;
+  if ('@id' in rest) rest['@id'] = 'urn:redstring:scheme';
+  return rest;
+};
+
 export async function semanticHash(doc) {
-  const stable = stripKeys(doc, EXCLUDED_SEMANTIC);
+  const stable = stripKeys(withoutIdentity(doc), EXCLUDED_SEMANTIC);
   const nq = await jsonld.canonize(stable, {
     algorithm: 'URDNA2015',
     format: 'application/n-quads',

@@ -23,6 +23,7 @@ import { projectGraphView } from '../core/openDefinitions.js';
 import { tokenize } from './recall.js';
 import { writeLanded } from './verifyWrite.js';
 import { BASE_PROTOTYPE_IDS } from '../formats/userDataCounts.js';
+import { withoutUniverseThing } from '../formats/universeIdentity.js';
 import { DEFAULT_ABSTRACTION_DIMENSION, THING_PROTOTYPE_ID, isSeededChain, seededChainFor } from '../wizard/tools/utils/abstractionSpec.js';
 import { shortName, normalizeName, wordsIn, readsAsName, hasVerb, MAX_NAME_WORDS, aboutTheMedium, looksLikeQuality, isPlainlyQuality, isAspect, aspectOf, sameHead, isDoing, isAbsence } from './names.js';
 
@@ -37,7 +38,19 @@ const lower = (s) => String(s || '').trim().toLowerCase();
  *                                  Without it (headless), the active web is its gaze.
  */
 export function createWorld({ store, executeTool, applyToolResult, cid = 'druid', onLook = null }) {
-  const state = () => store.getState();
+  // The world as the Druid finds it: without the Thing that stands for the
+  // universe and its home web (universeIdentity.js), which the store makes and
+  // keeps. The Druid's own Home is something else, and it shelves what it makes.
+  let seenState = null;
+  let seenWorld = null;
+  const state = () => {
+    const raw = store.getState();
+    if (raw !== seenState) {
+      seenState = raw;
+      seenWorld = withoutUniverseThing(raw);
+    }
+    return seenWorld;
+  };
   // Where it looks, when it has a gaze of its own.
   let gaze = null;
 
