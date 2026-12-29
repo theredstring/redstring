@@ -3,7 +3,7 @@ import { __setAccountsUrlForTests } from '../../../src/services/accounts/account
 import { __resetAccountsForTests, SESSION_SECRET } from '../../../src/services/accounts/accountsClient.js';
 import useAccountStore from '../../../src/services/accounts/accountStore.js';
 import {
-  queueCloudPush, pushCloudNow, attachCloud, detachCloud, cloudStatusFor, __resetCloudSlotForTests
+  queueCloudPush, pushCloudNow, attachCloud, detachCloud, cloudStatusFor, __resetCloudSlotForTests, startUniverseInCloud
 } from '../../../src/services/accounts/cloudSlot.js';
 import { __setSecretBackendForTests, setSecret } from '../../../src/utils/secureStore.js';
 
@@ -109,6 +109,8 @@ describe('Redstring Cloud slot', () => {
     useAccountStore.setState({ status: 'signed-out' });
     expect((await pushCloudNow(fakeBackend(on), 'u1', makeState(['a']))).skipped).toBe('signed_out');
     useAccountStore.setState({ status: 'signed-in' });
+    const other = await pushCloudNow(fakeBackend(on), 'u1', { ...makeState(['a']), _universeSlug: 'u2' });
+    expect(other.skipped).toBe('wrong_universe');
     const ro = fakeBackend(on);
     ro.getUniverse('u1').readOnly = true;
     expect((await pushCloudNow(ro, 'u1', makeState(['a']))).skipped).toBe('read_only');
@@ -129,6 +131,56 @@ describe('Redstring Cloud slot', () => {
     expect(puts()).toHaveLength(0);
     expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
     expect(backend.getUniverse('u1').cloud.enabled).toBe(false);
+  });
+});
+
+describe('starting a universe in the cloud from onboarding', () => {
+  const backendFor = () => {
+    const rows = new Map();
+    return {
+      rows,
+      getUniverse: (slug) => rows.get(slug),
+      updateUniverse: vi.fn(async (slug, updates) => { rows.set(slug, { ...rows.get(slug), ...updates }); }),
+      ensureUniverse: vi.fn(async (name, reuse) => { const slug = reuse || 'new-uni'; if (!rows.has(slug)) rows.set(slug, { slug, name }); return slug; })
+    };
+  };
+
+  it('creates the universe with the slot on and writes its first copy', async () => {
+    const b = backendFor();
+    const state = { ...makeState([]), _universeSlug: 'new-uni' };
+    const result = await startUniverseInCloud(b, { universeName: 'Field Notes', ensureUniverse: b.ensureUniverse, getState: () => state });
+    expect(result).toEqual({ slug: 'new-uni', cloudSlug: 'field-notes' });
+    expect(b.rows.get('new-uni').cloud).toMatchObject({ enabled: true, slug: 'field-notes', etag: '"e2"' });
+    expect(puts()).toHaveLength(1);
+  });
+
+  it("doesn't write another universe's state; the first save does it", async () => {
+    const b = backendFor();
+    const result = await startUniverseInCloud(b, { universeName: 'Field Notes', ensureUniverse: b.ensureUniverse, getState: () => ({ ...makeState(['x']), _universeSlug: 'some-other' }) });
+    expect(result.slug).toBe('new-uni');
+    expect(puts()).toHaveLength(0);
+    expect(b.rows.get('new-uni').cloud.enabled).toBe(true);
+  });
+
+  it('refuses a name the cloud already holds, before making anything', async () => {
+    fetch.mockImplementation(async (url) => (String(url).endsWith('/v1/universes')
+      ? jsonResponse(200, { universes: [{ slug: 'field-notes', name: 'Field Notes' }] })
+      : jsonResponse(500, {})));
+    const b = backendFor();
+    await expect(startUniverseInCloud(b, { universeName: 'Field Notes', ensureUniverse: b.ensureUniverse, getState: () => null }))
+      .rejects.toMatchObject({ code: 'cloud_name_taken', existingName: 'Field Notes' });
+    expect(b.ensureUniverse).not.toHaveBeenCalled();
+  });
+
+  it('turns the slot back off when the plan has no room', async () => {
+    fetch.mockImplementation(async (url, init) => (init?.method === 'PUT'
+      ? jsonResponse(403, { error: 'universe_limit' })
+      : String(url).endsWith('/v1/universes') ? jsonResponse(200, { universes: [] }) : jsonResponse(200, {})));
+    const b = backendFor();
+    const state = { ...makeState([]), _universeSlug: 'new-uni' };
+    await expect(startUniverseInCloud(b, { universeName: 'Second', ensureUniverse: b.ensureUniverse, getState: () => state }))
+      .rejects.toMatchObject({ code: 'universe_limit', slug: 'new-uni' });
+    expect(b.rows.get('new-uni').cloud.enabled).toBe(false);
   });
 });
 

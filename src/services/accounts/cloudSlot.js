@@ -110,6 +110,8 @@ export async function pushCloudNow(backend, slug, state, { replace = false } = {
     return { ok: false, skipped: 'signed_out' };
   }
   if (!replace && cloudStatusFor(slug).status === 'conflict') return { ok: false, skipped: 'conflict' };
+  // A state stamped for another universe is never written under this one.
+  if (!state || (state._universeSlug && state._universeSlug !== slug)) return { ok: false, skipped: 'wrong_universe' };
 
   const userNodes = countUserPrototypes(state);
   if (userNodes === 0 && (cloud.lastSavedUserNodes || 0) > 0) {
@@ -155,8 +157,38 @@ export async function attachCloud(backend, slug, state, { replace = false } = {}
   }
   const prior = cloudOf(universe) || {};
   await backend.updateUniverse(slug, { cloud: { ...prior, enabled: true, slug: cloudSlug, etag: null } });
+  if (!state) {
+    // Nothing loaded for it yet: its first save writes the first copy.
+    setStatus(slug, 'idle', null, { enabled: true });
+    return { ok: true, pending: true };
+  }
   setStatus(slug, 'saving', null, { enabled: true });
   return pushCloudNow(backend, slug, state, { replace: true });
+}
+
+/**
+ * Onboarding: the new universe starts with its copy in Redstring Cloud.
+ * Refuses a name the cloud already holds (open that one instead), and turns
+ * the slot back off when the first copy can't be written, so nothing keeps
+ * failing in the background.
+ */
+export async function startUniverseInCloud(backend, { universeName, ensureUniverse, getState, reuseSlug = null }) {
+  if (!signedIn()) throw new AccountError('signed_out', 401);
+  const cloudSlug = cloudSlugFor(universeName);
+  const reused = reuseSlug ? backend.getUniverse?.(reuseSlug) : null;
+  if (cloudOf(reused)?.enabled && cloudOf(reused)?.slug === cloudSlug) return { slug: reuseSlug, cloudSlug };
+  const existing = (await listCloudUniverses()).find((u) => u.slug === cloudSlug);
+  if (existing) {
+    throw Object.assign(new AccountError('cloud_name_taken', 409), { existingName: existing.name || cloudSlug });
+  }
+  const slug = await ensureUniverse(universeName, reuseSlug);
+  const state = getState?.();
+  const result = await attachCloud(backend, slug, state?._universeSlug === slug ? state : null, { replace: true });
+  if (!result?.ok && result?.error) {
+    await detachCloud(backend, slug);
+    throw Object.assign(new AccountError(result.error, 0), { slug });
+  }
+  return { slug, cloudSlug };
 }
 
 /** Turn the slot off. The cloud copy stays; it can be deleted from Settings › Account. */

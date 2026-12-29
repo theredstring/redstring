@@ -59,6 +59,7 @@ const errorText = (error) => {
     case 'upload_in_progress': return 'Another upload is still running. Try again in a moment.';
     case 'changed_elsewhere': return 'The cloud copy changed on another device since this one last saw it. Open it first, then upload.';
     case 'no_universe': return 'Open a universe first.';
+    case 'cloud_name_taken': return 'Your cloud already has a universe with that name.';
     case 'empty_refused': return 'This universe is empty, so it was not saved over the cloud copy.';
     case 'blocked_url': return "Redstring won't open that address.";
     case 'rate_limited': return 'Too many tries. Wait a minute and try again.';
