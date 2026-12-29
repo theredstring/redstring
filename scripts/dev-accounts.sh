@@ -11,29 +11,29 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-APP_DIR="$PWD"
-CLOUD_DIR="${REDSTRING_CLOUD_DIR:-$APP_DIR/../redstring-cloud}"
+APP_DIR="${PWD}"
+CLOUD_DIR="${REDSTRING_CLOUD_DIR:-${APP_DIR}/../redstring-cloud}"
 SERVER_PORT=8788
 APP_PORT=4001
-SERVER_URL="http://localhost:$SERVER_PORT"
-APP_URL="http://localhost:$APP_PORT"
+SERVER_URL="http://localhost:${SERVER_PORT}"
+APP_URL="http://localhost:${APP_PORT}"
 LOG_DIR="${TMPDIR:-/tmp}/redstring-dev-accounts"
-mkdir -p "$LOG_DIR"
-SERVER_LOG="$LOG_DIR/server.log"
+mkdir -p "${LOG_DIR}"
+SERVER_LOG="${LOG_DIR}/server.log"
 
 red() { printf '\033[31m%s\033[0m\n' "$*"; }
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { red "✗ $*"; exit 1; }
 
 # --- Checks ----------------------------------------------------------------
-[ -d "$CLOUD_DIR" ] || fail "No accounts server at $CLOUD_DIR. Put redstring-cloud next to this repo, or run with REDSTRING_CLOUD_DIR=/path/to/redstring-cloud."
-[ -f "$CLOUD_DIR/wrangler.e2e.toml" ] || fail "$CLOUD_DIR doesn't look like redstring-cloud (no wrangler.e2e.toml)."
-[ -d "$CLOUD_DIR/node_modules" ] || fail "The server's packages aren't installed. Run: (cd \"$CLOUD_DIR\" && npm ci)"
-[ -d "$APP_DIR/node_modules" ] || fail "This app's packages aren't installed. Run: npm ci"
+[ -d "${CLOUD_DIR}" ] || fail "No accounts server at ${CLOUD_DIR}. Put redstring-cloud next to this repo, or run with REDSTRING_CLOUD_DIR=/path/to/redstring-cloud."
+[ -f "${CLOUD_DIR}/wrangler.e2e.toml" ] || fail "${CLOUD_DIR} doesn't look like redstring-cloud (no wrangler.e2e.toml)."
+[ -d "${CLOUD_DIR}/node_modules" ] || fail "The server's packages aren't installed. Run: (cd \"${CLOUD_DIR}\" && npm ci)"
+[ -d "${APP_DIR}/node_modules" ] || fail "This app's packages aren't installed. Run: npm ci"
 
 port_busy() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
-port_busy "$SERVER_PORT" && fail "Port $SERVER_PORT is already in use (another accounts server?). Stop it and try again."
-port_busy "$APP_PORT" && fail "Port $APP_PORT is already in use (another Redstring dev server?). Sign-in only returns to $APP_URL, so stop it and try again."
+port_busy "${SERVER_PORT}" && fail "Port ${SERVER_PORT} is already in use (another accounts server?). Stop it and try again."
+port_busy "${APP_PORT}" && fail "Port ${APP_PORT} is already in use (another Redstring dev server?). Sign-in only returns to ${APP_URL}, so stop it and try again."
 
 # --- Stop both on exit -----------------------------------------------------
 PIDS=()
@@ -57,34 +57,34 @@ start_group() {
 # --- Server ----------------------------------------------------------------
 export WRANGLER_SEND_METRICS=false
 bold "Preparing the local accounts database…"
-(cd "$CLOUD_DIR" && echo y | npm run --silent db:migrate:e2e >"$LOG_DIR/migrate.log" 2>&1) \
-  || fail "Database setup failed. Details: $LOG_DIR/migrate.log"
+(cd "${CLOUD_DIR}" && echo y | npm run --silent db:migrate:e2e >"${LOG_DIR}/migrate.log" 2>&1) \
+  || fail "Database setup failed. Details: ${LOG_DIR}/migrate.log"
 
-bold "Starting the accounts server on $SERVER_URL…"
-start_group bash -c "cd \"$CLOUD_DIR\" && exec npm run --silent dev:e2e >\"$SERVER_LOG\" 2>&1"
+bold "Starting the accounts server on ${SERVER_URL}…"
+start_group bash -c "cd \"${CLOUD_DIR}\" && exec npm run --silent dev:e2e >\"${SERVER_LOG}\" 2>&1"
 
 for _ in $(seq 1 60); do
-  curl -fsS "$SERVER_URL/health" >/dev/null 2>&1 && break
+  curl -fsS "${SERVER_URL}/health" >/dev/null 2>&1 && break
   sleep 1
 done
-curl -fsS "$SERVER_URL/health" >/dev/null 2>&1 || fail "The accounts server didn't start within a minute. Details: $SERVER_LOG"
+curl -fsS "${SERVER_URL}/health" >/dev/null 2>&1 || fail "The accounts server didn't start within a minute. Details: ${SERVER_LOG}"
 
-FREE_MB=$(curl -fsS "$SERVER_URL/v1/config" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const p=JSON.parse(s).plans.find(x=>x.id==="free");console.log(Math.round(p.max_bytes/1048576))}catch{console.log("?")}})')
+FREE_MB=$(curl -fsS "${SERVER_URL}/v1/config" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const p=JSON.parse(s).plans.find(x=>x.id==="free");console.log(Math.round(p.max_bytes/1048576))}catch{console.log("?")}})')
 
 # --- App -------------------------------------------------------------------
-bold "Starting Redstring on $APP_URL…"
-start_group bash -c "cd \"$APP_DIR\" && VITE_ACCOUNTS_URL=\"$SERVER_URL\" exec npx vite --port $APP_PORT --strictPort"
+bold "Starting Redstring on ${APP_URL}…"
+start_group bash -c "cd \"${APP_DIR}\" && VITE_ACCOUNTS_URL=\"${SERVER_URL}\" exec npx vite --port ${APP_PORT} --strictPort"
 
 for _ in $(seq 1 90); do
-  curl -fsS "$APP_URL" >/dev/null 2>&1 && break
+  curl -fsS "${APP_URL}" >/dev/null 2>&1 && break
   sleep 1
 done
-curl -fsS "$APP_URL" >/dev/null 2>&1 || fail "Redstring didn't start within 90 seconds."
+curl -fsS "${APP_URL}" >/dev/null 2>&1 || fail "Redstring didn't start within 90 seconds."
 
-if command -v open >/dev/null 2>&1; then open "$APP_URL"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$APP_URL" >/dev/null 2>&1; fi
+if command -v open >/dev/null 2>&1; then open "${APP_URL}"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "${APP_URL}" >/dev/null 2>&1; fi
 
 echo
-bold "Ready: $APP_URL"
+bold "Ready: ${APP_URL}"
 cat <<EOF
 
   Settings › Account (or onboarding, after the download step):
@@ -100,7 +100,7 @@ cat <<EOF
   Checkout can't be clicked through by hand here (the fake checkout uses
   Stripe's real address); the automated tests cover paying.
 
-  Server log: $SERVER_LOG
+  Server log: ${SERVER_LOG}
   Ctrl-C stops both.
 
 EOF
