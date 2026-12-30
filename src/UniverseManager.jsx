@@ -40,6 +40,7 @@ import { oauthFetch, isOAuthUnreachableError } from './services/bridgeConfig.js'
 import { getStatusColors } from './utils/statusColors.js';
 import StatusBanner from './components/StatusBanner.jsx';
 import universeBackend from './services/universeBackend.js';
+import { createUniverseWhereDefault, getNewUniverseHome, stayedOnDeviceText } from './services/accounts/cloudDefault.js';
 import universeBackendBridge from './services/universeBackendBridge.js';
 import { openRepoUniverse, rememberManagedRepository } from './services/gitOnboardingService.js';
 import repoDiscoveryCache from './services/repoDiscoveryCache.js';
@@ -1023,11 +1024,20 @@ const UniverseManager = ({ variant = 'panel', onRequestClose }) => {
       onConfirm: async (name) => {
         try {
           setLoading(true);
-          await universeManagerService.createUniverse(name, {
-            enableGit: deviceInfo.gitOnlyMode,
-            enableLocal: !deviceInfo.gitOnlyMode
+          // Signed in, a new universe starts in Redstring Cloud unless Settings › Account says otherwise.
+          const made = await createUniverseWhereDefault(universeBackend, name, {
+            create: async (n) => {
+              const creation = await universeManagerService.createUniverse(n, {
+                enableGit: deviceInfo.gitOnlyMode,
+                enableLocal: !deviceInfo.gitOnlyMode
+              });
+              return creation?.createdUniverse?.slug || null;
+            },
+            getState: () => useGraphStore.getState()
           });
-          setSyncStatus({ type: 'success', message: `Universe "${name}" created` });
+          const stayed = getNewUniverseHome() === 'cloud' ? stayedOnDeviceText(made.reason) : null;
+          if (stayed) universeBackend.notifyStatus?.('info', stayed);
+          setSyncStatus({ type: 'success', message: made.cloud ? `Universe "${name}" created in Redstring Cloud` : `Universe "${name}" created` });
           await refreshState();
         } catch (err) {
           umError('[UniverseManager] Create failed:', err);
