@@ -209,6 +209,21 @@ class GitSyncEngine {
     // The store state a commit in flight is sending (see _adoptAppliedState).
     this._committingState = null;
 
+    // Mirror: the repository is a one-way copy of a universe whose primary is
+    // Redstring Cloud. Saves go out; nothing comes in by itself, and nothing
+    // is merged. Before writing, the repository must still hold what this
+    // device last wrote there (mirrorSha). Anything else there is an edit
+    // made outside Redstring: it's held as `outsideEdit`, every write stops,
+    // and the person chooses (resolveOutsideEdit): bring it in, or skip it so
+    // the cloud copy goes on top and Git history keeps the edit.
+    this.mirror = false;
+    this.mirrorSha = null;
+    this.outsideEdit = null;
+    // Set by universeBackend: (edit) => void, when an outside edit is found;
+    // (sha) => void, after each write, to remember what's there.
+    this.onOutsideEdit = null;
+    this.onMirrorWrite = null;
+
     // Restore the persisted commit floor for this universe slug. Without this,
     // a fresh engine after page refresh has lastCommittedNodeCount=0 — meaning
     // the empty-state guard in updateState is disarmed for the first save,
@@ -644,6 +659,124 @@ class GitSyncEngine {
   }
 
   /**
+   * Make the repository a one-way copy (or stop). `mirrorSha` is the version
+   * this device last wrote there, kept with the universe.
+   */
+  setMirror(on, { mirrorSha = null } = {}) {
+    this.mirror = !!on;
+    this.mirrorSha = typeof mirrorSha === 'string' && mirrorSha ? mirrorSha : null;
+    if (!this.mirror) {
+      this.outsideEdit = null;
+    }
+  }
+
+  /**
+   * Something other than this device changed the mirrored file. Hold it and
+   * stop every write until the person chooses.
+   * @private
+   */
+  _holdOutsideEdit(remote, path) {
+    let data = null;
+    try { data = remote?.content && remote.content.trim() ? JSON.parse(remote.content) : null; } catch (_) { data = null; }
+    const readable = !!data && isRecognizedShape(data);
+    this.outsideEdit = { sha: remote?.sha || null, path, data: readable ? data : null, readable, foundAt: Date.now() };
+    this.remoteConflictPending = true;
+    this.pendingCommits = [];
+    this.hasChanges = false;
+    try { this.onOutsideEdit?.(this.outsideEdit); } catch (_) { /* the hold stands either way */ }
+    this.notifyStatus('warning', 'The repository changed outside Redstring. Saving to it is paused until you bring the change in or skip it.');
+    const error = new Error(`The mirrored file ${path} changed outside Redstring.`);
+    error.code = 'MIRROR_OUTSIDE_EDIT';
+    return error;
+  }
+
+  /**
+   * The person's answer to an outside edit. Either way the repository's
+   * version becomes the one this device knows, so the next write replaces it
+   * on top of it (Git history keeps it). For 'bring-in', the caller loads the
+   * returned data and saves, which makes it the new cloud version too.
+   * @param {'bring-in'|'skip'} choice
+   * @returns {null|{ sha, data, readable }} the edit that was held
+   */
+  resolveOutsideEdit(choice) {
+    const edit = this.outsideEdit;
+    if (!edit) return null;
+    if (choice === 'bring-in' && !edit.readable) {
+      const error = new Error('The repository file isn\'t a universe Redstring can read, so it can only be skipped.');
+      error.code = 'MIRROR_UNREADABLE';
+      throw error;
+    }
+    this.outsideEdit = null;
+    this.remoteConflictPending = false;
+    this.remoteUnrecognized = false;
+    this.lastKnownRemoteSha = edit.sha;
+    if (edit.sha) this._setSyncBase(edit.sha);
+    this.mirrorSha = edit.sha;
+    try { this.onMirrorWrite?.(edit.sha); } catch (_) { /* remembered next write */ }
+    return edit;
+  }
+
+  /**
+   * A write to the mirror: only over the version this device last wrote (or
+   * nothing at all). Never merges.
+   * @private
+   */
+  async _mirrorWrite(path, jsonString, { outgoingEmpty = false, message = undefined } = {}) {
+    if (this.outsideEdit) {
+      const held = new Error('Saving to the repository is paused: it changed outside Redstring.');
+      held.code = 'MIRROR_OUTSIDE_EDIT';
+      throw held;
+    }
+    if (this.lastKnownRemoteSha === undefined) {
+      let remote = null;
+      try {
+        remote = await this.provider.readFileRawWithMeta(path);
+      } catch (error) {
+        if (!isConfirmedNotFound(error)) throw error;
+      }
+      if (!remote) {
+        this.lastKnownRemoteSha = null;
+      } else if (!remote.content || !remote.content.trim() || remote.sha === this.mirrorSha || remote.content === jsonString) {
+        this.lastKnownRemoteSha = remote.sha;
+      } else {
+        throw this._holdOutsideEdit(remote, path);
+      }
+    }
+    if (outgoingEmpty) {
+      const verdict = await checkDestinationBeforeEmptyWrite({
+        readDestination: async () => (await this.provider.readFileRawWithMeta(path)).content,
+        label: path
+      });
+      if (!verdict.safe) {
+        const blocked = new Error(`Refusing to write an empty universe over ${path}: ${verdict.reason}`);
+        blocked.code = 'EMPTY_WRITE_BLOCKED';
+        throw blocked;
+      }
+    }
+    try {
+      const result = await this.provider.writeFileRaw(path, jsonString, { expectedSha: this.lastKnownRemoteSha, message });
+      this._noteOwnWrite(result);
+      const sha = result?.content?.sha || null;
+      if (sha) {
+        this.mirrorSha = sha;
+        try { this.onMirrorWrite?.(sha); } catch (_) { /* remembered next write */ }
+      }
+      this.remoteConflictPending = false;
+      return result;
+    } catch (error) {
+      if (error?.code !== 'REMOTE_DIVERGED') throw error;
+      const remote = await this._readRemoteAfterRefusal(path, this.lastKnownRemoteSha);
+      if (remote?.content === jsonString) {
+        this.lastKnownRemoteSha = remote.sha;
+        this.mirrorSha = remote.sha;
+        try { this.onMirrorWrite?.(remote.sha); } catch (_) { /* remembered next write */ }
+        return { content: { sha: remote.sha } };
+      }
+      throw this._holdOutsideEdit(remote, path);
+    }
+  }
+
+  /**
    * Get current source of truth mode
    */
   getSourceOfTruth() {
@@ -1057,6 +1190,7 @@ class GitSyncEngine {
    */
   async _commitToRemote(jsonString, { outgoingEmpty = false, resolution = false, localHash = null, message = undefined } = {}) {
     const path = this.getLatestPath();
+    if (this.mirror) return this._mirrorWrite(path, jsonString, { outgoingEmpty, message });
 
     // A resolution save is the user's answer to a dialog shown against one
     // remote version: assert exactly that version. Anything newer that landed
@@ -1526,10 +1660,17 @@ class GitSyncEngine {
       const sha = await this.provider.getRemoteFileSha(path);
       if (!sha || sha === this.syncBaseSha) return { changed: false };
       if (this._isRecentlySuperseded(sha)) return { changed: false, stale: true };
+      if (this.mirror && sha === this.mirrorSha) return { changed: false };
 
       const remote = await this.provider.readFileRawWithMeta(path);
       if (remote.sha === this.syncBaseSha) return { changed: false };
       if (this._isRecentlySuperseded(remote.sha)) return { changed: false, stale: true };
+      // A mirror takes nothing in by itself: someone else's change is held for the person.
+      if (this.mirror) {
+        if (remote.sha === this.mirrorSha) return { changed: false };
+        this._holdOutsideEdit(remote, path);
+        return { changed: true, applied: false, outsideEdit: true };
+      }
       let remoteData = null;
       try {
         remoteData = remote.content && remote.content.trim() ? JSON.parse(remote.content) : null;
@@ -1775,7 +1916,8 @@ class GitSyncEngine {
           // an earlier wipe pushed through a block once the SHA was known.
           if (writeError.code === 'REMOTE_CONFLICT'
             || writeError.code === 'EMPTY_WRITE_BLOCKED'
-            || writeError.code === 'REMOTE_UNRECOGNIZED') {
+            || writeError.code === 'REMOTE_UNRECOGNIZED'
+            || writeError.code === 'MIRROR_OUTSIDE_EDIT') {
             this.pendingCommits = [];
             throw writeError;
           }
@@ -2031,7 +2173,8 @@ class GitSyncEngine {
           lastError = error;
           if (error.code === 'REMOTE_CONFLICT'
             || error.code === 'EMPTY_WRITE_BLOCKED'
-            || error.code === 'REMOTE_UNRECOGNIZED') break;
+            || error.code === 'REMOTE_UNRECOGNIZED'
+            || error.code === 'MIRROR_OUTSIDE_EDIT') break;
           const isNetworkError = error.message?.includes('network') ||
             error.message?.includes('fetch') ||
             error.message?.includes('NETWORK_CHANGED');
@@ -2043,6 +2186,8 @@ class GitSyncEngine {
         }
       }
 
+      // A held outside edit already told the person; it isn't a failure to report again.
+      if (lastError?.code === 'MIRROR_OUTSIDE_EDIT') return false;
       if (lastError) {
         console.error('[GitSyncEngine] forceCommit failed:', lastError);
         this.notifyStatus('error', `Commit failed: ${lastError.message || 'Unknown error'}`);

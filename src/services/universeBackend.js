@@ -24,7 +24,8 @@ import { slotsHaveEqualKnowledge } from './semanticHash.js';
 import { serializeRedstring, parseRedstringBytes, bytesToTextIfSmall, isBlankBytes } from '../formats/universeBytes.js';
 import { countUserPrototypes, isRecognizedShape, isEffectivelyEmpty } from '../formats/userDataCounts.js';
 import { checkDestinationBeforeEmptyWrite, isConfirmedNotFound } from './emptyWriteGuard.js';
-import { queueCloudPush, loadFromCloud } from './accounts/cloudSlot.js';
+import { queueCloudPush, loadFromCloud, readCloudCopy, decideCloudLoad, markCloudConflict, markCloudOffline, pushCloudNow, cloudOwnership } from './accounts/cloudSlot.js';
+import { noteMirrorEdit, clearMirrorEdit } from './gitMirror.js';
 import { decideSlotConflict } from './slotConflictDecision.js';
 import repoDiscoveryCache from './repoDiscoveryCache.js';
 import { freeRepoTarget } from './universeUpload.js';
@@ -158,7 +159,11 @@ const STORAGE_KEYS = {
 const SOURCE_OF_TRUTH = {
   LOCAL: 'local',
   GIT: 'git',
-  BROWSER: 'browser'
+  BROWSER: 'browser',
+  // Redstring Cloud (src/services/accounts/cloudSlot.js). This device's copy is
+  // the local file if one is linked, otherwise browser storage; the cloud copy
+  // is the truth, and every upload carries a version check.
+  CLOUD: 'cloud'
 };
 
 /** How long a state Git refused for size waits before it's kept in browser storage. */
@@ -2369,6 +2374,12 @@ class UniverseBackend {
     // GitSyncEngine signature: (provider, sourceOfTruth, universeSlug, fileBaseName, universeFolder)
     const engine = new GitSyncEngine(provider, sourceOfTruth, universeSlug, fileName, universeFolder);
 
+    // Redstring Cloud as primary: the repository is a one-way copy of it.
+    this._wireGitMirror(engine, universeSlug);
+    if (sourceOfTruth === SOURCE_OF_TRUTH.CLOUD) {
+      engine.setMirror(true, { mirrorSha: (universe.cloud || universe.raw?.cloud)?.gitMirrorSha || null });
+    }
+
     // Set up event handlers
     engine.onStatusChange((status) => {
       const universeName = universe.name || universeSlug;
@@ -2580,7 +2591,9 @@ class UniverseBackend {
           // to skip it (the legacy single-slot store below is never read by
           // any universe load), so a restart dropped those edits. A universe
           // kept only in this browser is the same case, with no Git to reach.
-          const browserIsItsCopy = universe?.gitRepo?.enabled || universe?.sourceOfTruth === SOURCE_OF_TRUTH.BROWSER;
+          const browserIsItsCopy = universe?.gitRepo?.enabled
+            || universe?.sourceOfTruth === SOURCE_OF_TRUTH.BROWSER
+            || universe?.sourceOfTruth === SOURCE_OF_TRUTH.CLOUD;
           if (browserIsItsCopy && universe?.browserStorage?.enabled && universe?.browserStorage?.key) {
             const blocked = this._localSaveBlocked(slug, universe, state);
             if (blocked) return blocked;
@@ -3635,6 +3648,8 @@ class UniverseBackend {
       // autosave so the universe list reflects fresh counts and timestamps.
       // Runs silently to avoid notification spam on the autosave cadence.
       await this._persistPostSaveTelemetry(universe.slug, storeState);
+      // The Redstring Cloud slot follows this save too (coalesced, version-checked).
+      queueCloudPush(this, universe.slug, storeState);
 
       if (errors.length > 0) {
         if (!suppressNotification) {
@@ -4281,7 +4296,8 @@ class UniverseBackend {
     const universe = this.getUniverse(slug);
     if (universe) {
       const hasActiveGitLink = !!(universe.gitRepo?.enabled && universe.gitRepo?.linkedRepo);
-      const shouldPromoteLocal = !hasActiveGitLink && universe.sourceOfTruth !== SOURCE_OF_TRUTH.LOCAL;
+      // A file linked to a cloud-primary universe is a copy of it, never its primary.
+      const shouldPromoteLocal = !hasActiveGitLink && universe.sourceOfTruth !== SOURCE_OF_TRUTH.LOCAL && universe.sourceOfTruth !== SOURCE_OF_TRUTH.CLOUD;
       await this.updateUniverse(slug, {
         localFile: {
           ...universe.localFile,
@@ -4542,7 +4558,89 @@ class UniverseBackend {
    *
    * @private
    */
+  /**
+   * Load a universe whose primary is Redstring Cloud. Reads this device's copy
+   * (the local file, else browser storage) and the cloud copy together, then
+   * opens one as decideCloudLoad says. Never returns an empty state: with
+   * neither copy readable it throws, like every other load.
+   */
+  async _loadCloudPrimary(universe, options = {}) {
+    const { allowPermissionPrompt = true } = options;
+    const slug = universe.slug;
+    const readDevice = async () => {
+      if (universe.localFile?.enabled) {
+        try {
+          const fromFile = await this.loadFromLocalFile(universe, { allowPermissionPrompt });
+          if (fromFile) return { state: fromFile, source: SOURCE_OF_TRUTH.LOCAL };
+        } catch (error) {
+          umWarn(`[UniverseBackend] Cloud-primary ${slug}: local file copy unreadable, trying browser storage:`, error?.message || error);
+        }
+      }
+      const fromBrowser = universe.browserStorage?.enabled ? await this.loadFromBrowserStorage(universe) : null;
+      return fromBrowser ? { state: fromBrowser, source: SOURCE_OF_TRUTH.BROWSER } : null;
+    };
+    // Another account's universe stays closed here: the list is on this device,
+    // but the universe belongs to whoever saved it to their cloud.
+    // Closed by signing out on purpose: it stays shut until its own account
+    // signs in here again, and then opens as usual.
+    if (universe.cloud?.closed) {
+      if (cloudOwnership(universe) !== 'mine') {
+        const error = new Error(`${universe.name || slug} was closed when you signed out. Sign in to Redstring Cloud again to open it.`);
+        error.code = 'CLOUD_CLOSED_SIGNED_OUT';
+        throw error;
+      }
+      const { closed: _closed, ...open } = universe.cloud;
+      await this.updateUniverse(slug, { cloud: open }, { silent: true });
+      universe = this.getUniverse(slug) || { ...universe, cloud: open };
+    }
+    if (cloudOwnership(universe) === 'other') {
+      const error = new Error(`${universe.name || slug} is saved in another Redstring account. Sign in as that account to open it.`);
+      error.code = 'CLOUD_OTHER_ACCOUNT';
+      throw error;
+    }
+    const [device, cloud] = await Promise.all([readDevice(), readCloudCopy(universe, { backend: this })]);
+    const meta = universe.cloud || universe.raw?.cloud || {};
+    const decision = decideCloudLoad({ device: device?.state || null, cloud, meta });
+    umLog(`[UniverseBackend] Cloud-primary load for ${slug}:`, { cloud: cloud.state, device: device?.source || null, ...decision });
+
+    if (decision.use === 'none') {
+      const error = new Error(decision.offline
+        ? `Couldn't reach Redstring Cloud, and this device has no copy of ${universe.name || slug} yet.`
+        : `${universe.name || slug} has no copy in Redstring Cloud or on this device.`);
+      error.code = 'CLOUD_PRIMARY_UNAVAILABLE';
+      throw error;
+    }
+
+    if (decision.use === 'cloud') {
+      await this.updateUniverse(slug, { cloud: { ...meta, etag: cloud.etag, dirty: false } }, { silent: true });
+      // Writes this device's copies (local file, browser storage) from the cloud's.
+      return this.syncAndReturn(universe, cloud.storeState, { source: SOURCE_OF_TRUTH.CLOUD, allowPermissionPrompt });
+    }
+
+    if (decision.offline === 'owner_unknown') {
+      // The slot already says why it's paused; this device's copy opens and nothing uploads.
+      this.notifyStatus('warning', `Opened this device's copy of ${universe.name || slug}. Saving to Redstring Cloud is paused until the account that saved it signs in.`);
+    } else if (decision.offline) {
+      markCloudOffline(slug, decision.offline);
+      this.notifyStatus('warning', decision.offline === 'signed_out'
+        ? 'Signed out of Redstring Cloud. Opened this device\'s copy; changes upload when you sign in.'
+        : 'Couldn\'t reach Redstring Cloud. Opened this device\'s copy; changes upload when you\'re back online.');
+    } else if (decision.clash) {
+      markCloudConflict(slug);
+      this.notifyStatus('warning', 'The cloud copy changed on another device while this one had changes of its own. Choose which to keep in the universe\'s Storage.');
+    } else if (decision.push) {
+      // Edits from before this load that never reached the cloud.
+      pushCloudNow(this, slug, device.state).catch(() => {});
+    }
+    return device.state;
+  }
+
   async _loadUniverseDataInner(universe, options = {}, timing = createLoadTiming(universe?.slug || 'unknown')) {
+    // Redstring Cloud as primary: this device's copy against the cloud's, two
+    // ways only (cloudSlot.decideCloudLoad). Local file and Git are copies.
+    if (universe?.sourceOfTruth === SOURCE_OF_TRUTH.CLOUD) {
+      return this._loadCloudPrimary(universe, options);
+    }
     // While Git is held (isGitSyncHeld), the repository's copy is older than
     // this device's: read this device's copy first, the local file or else
     // browser storage. Everything else about the load is unchanged.
@@ -5122,7 +5220,7 @@ class UniverseBackend {
     const localEnabled = !!universe.localFile?.enabled;
     const gitEnabled = !!universe.gitRepo?.enabled;
     const source = universe.sourceOfTruth;
-    const hasValidSource = source === SOURCE_OF_TRUTH.LOCAL || source === SOURCE_OF_TRUTH.GIT;
+    const hasValidSource = source === SOURCE_OF_TRUTH.LOCAL || source === SOURCE_OF_TRUTH.GIT || source === SOURCE_OF_TRUTH.CLOUD;
     return localEnabled && gitEnabled && !hasValidSource;
   }
 
@@ -8523,7 +8621,7 @@ class UniverseBackend {
 
     // Update universe with local file configuration (preserving existing localFile properties)
     const hasActiveGitLink = !!(universe.gitRepo?.enabled && universe.gitRepo?.linkedRepo);
-    const shouldPromoteLocal = !hasActiveGitLink && universe.sourceOfTruth !== SOURCE_OF_TRUTH.LOCAL;
+    const shouldPromoteLocal = !hasActiveGitLink && universe.sourceOfTruth !== SOURCE_OF_TRUTH.LOCAL && universe.sourceOfTruth !== SOURCE_OF_TRUTH.CLOUD;
     const displayPath = options.displayPath || universe.localFile?.displayPath || filePath;
 
     await this.updateUniverse(universeSlug, {
@@ -9026,6 +9124,99 @@ class UniverseBackend {
     }
   }
 
+  /**
+   * Make Redstring Cloud the universe's primary. The open universe is uploaded
+   * first, with the version check, and the switch happens only once the cloud
+   * holds it. Not while a repository is linked: Git as a one-way copy of the
+   * cloud isn't built yet, and two primaries that both sync both ways is the
+   * three-way case this design avoids.
+   */
+  /**
+   * The engine's mirror callbacks: remember the version written to the
+   * repository (kept with the cloud slot, so a restart knows it), and show an
+   * outside edit when one is found.
+   */
+  _wireGitMirror(engine, universeSlug) {
+    engine.onMirrorWrite = (sha) => {
+      const live = this.getUniverse(universeSlug);
+      const cloud = live?.cloud || live?.raw?.cloud;
+      if (!cloud || cloud.gitMirrorSha === sha) return;
+      this.updateUniverse(universeSlug, { cloud: { ...cloud, gitMirrorSha: sha } }, { silent: true }).catch(() => {});
+    };
+    engine.onOutsideEdit = (edit) => {
+      noteMirrorEdit(universeSlug, edit);
+      const live = this.getUniverse(universeSlug);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('redstring:git-mirror-edit', { detail: { universeSlug, universeName: live?.name || universeSlug, readable: !!edit?.readable } }));
+      }
+    };
+  }
+
+  /**
+   * The person's answer to an edit made in a mirrored repository outside
+   * Redstring. 'bring-in' loads the repository's version into the open
+   * universe and saves it, so it becomes the new cloud version (and the
+   * repository's base). 'skip' saves the cloud copy over it; Git history
+   * keeps the edit. Only for the open universe.
+   */
+  async resolveMirrorEdit(universeSlug, choice) {
+    if (choice !== 'bring-in' && choice !== 'skip') throw new Error('Choose bring-in or skip.');
+    const engine = this.gitSyncEngines.get(universeSlug);
+    if (!engine?.outsideEdit) {
+      clearMirrorEdit(universeSlug);
+      return null;
+    }
+    if (universeSlug !== this.activeUniverseSlug || !this.storeOperations?.loadUniverseFromFile) {
+      const error = new Error('Open the universe first.');
+      error.code = 'NOT_ACTIVE';
+      throw error;
+    }
+    const edit = engine.resolveOutsideEdit(choice);
+    clearMirrorEdit(universeSlug);
+    if (choice === 'bring-in') {
+      const { storeState } = importFromRedstring(edit.data);
+      if (!storeState) throw new Error('The repository version could not be read.');
+      this.storeOperations.loadUniverseFromFile({ ...storeState, _universeSlug: universeSlug });
+    }
+    await this.forceSave(universeSlug);
+    this.notifyStatus('success', choice === 'bring-in'
+      ? 'Brought the repository\'s change in. It is the cloud version now.'
+      : 'Kept the cloud copy. The repository\'s change stays in its history.');
+    return { choice };
+  }
+
+  async _makeCloudPrimary(universe) {
+    const slug = universe.slug;
+    const cloud = universe.cloud || universe.raw?.cloud;
+    if (!cloud?.enabled) {
+      const error = new Error('Turn on the Redstring Cloud slot first.');
+      error.code = 'CLOUD_SLOT_OFF';
+      throw error;
+    }
+    if (slug !== this.activeUniverseSlug || !this.storeOperations?.getState) {
+      const error = new Error('Open the universe first.');
+      error.code = 'NOT_ACTIVE';
+      throw error;
+    }
+    const result = await pushCloudNow(this, slug, this.storeOperations.getState());
+    if (!result?.ok) {
+      const error = new Error(result?.error === 'changed_elsewhere'
+        ? 'The cloud copy changed on another device. Choose which to keep first.'
+        : `Couldn't save to Redstring Cloud (${result?.error || result?.skipped || 'unknown'}). Primary not changed.`);
+      error.code = result?.error || result?.skipped || 'CLOUD_UPLOAD_FAILED';
+      throw error;
+    }
+    await this.updateUniverse(slug, { sourceOfTruth: SOURCE_OF_TRUTH.CLOUD });
+    // A linked repository becomes a one-way copy, starting from the version this device last synced there.
+    const engine = this.gitSyncEngines.get(slug);
+    if (engine) {
+      const known = typeof engine.lastKnownRemoteSha === 'string' ? engine.lastKnownRemoteSha : null;
+      engine.setMirror(true, { mirrorSha: (universe.cloud || universe.raw?.cloud)?.gitMirrorSha || known });
+    }
+    this.notifyStatus('success', `Redstring Cloud is now the primary for ${universe.name || slug}`);
+    return this.getUniverse(slug);
+  }
+
   async setSourceOfTruth(universeSlug, sourceType) {
     await this.initialize();
 
@@ -9046,9 +9237,13 @@ class UniverseBackend {
       rawLinkedRepo: universe.raw?.gitRepo?.linkedRepo
     });
 
+    if (sourceType === SOURCE_OF_TRUTH.CLOUD) {
+      return this._makeCloudPrimary(universe);
+    }
+
     // Validate source type
     if (sourceType !== 'git' && sourceType !== 'local') {
-      throw new Error('Source type must be "git" or "local"');
+      throw new Error('Source type must be "git", "local" or "cloud"');
     }
 
     // Check if the requested source is available - check both universe and universe.raw
@@ -9204,6 +9399,8 @@ class UniverseBackend {
 
       if (engine && typeof engine.setSourceOfTruth === 'function') {
         try {
+          engine.setMirror?.(false);
+          clearMirrorEdit(universeSlug);
           engine.setSourceOfTruth(sourceType === 'git' ? SOURCE_OF_TRUTH.GIT : SOURCE_OF_TRUTH.LOCAL);
         } catch (modeErr) {
           umWarn('[UniverseBackend] Failed to set Git engine source-of-truth mode:', modeErr);

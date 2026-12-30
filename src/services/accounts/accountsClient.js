@@ -202,8 +202,14 @@ async function request(path, { method = 'GET', body, auth = true, headers = {}, 
   }
   if (res.status === 401 && auth) {
     // The session ended on the server (signed out elsewhere, expired, revoked).
+    // Nothing on this device is closed or removed: work goes on here, and its
+    // cloud universes save again once the same account signs back in.
+    const hadAccount = !!useAccountStore.getState().me;
     await writeToken(null);
-    useAccountStore.setState({ status: 'signed-out', me: null });
+    useAccountStore.setState({
+      status: 'signed-out', me: null,
+      ...(hadAccount ? { notice: { type: 'info', text: 'Your Redstring sign-in ended. Your work stays on this device and saves to the cloud again once you sign back in.' } } : {})
+    });
     throw new AccountError('signed_out', 401);
   }
   if (!res.ok) {
@@ -243,6 +249,9 @@ export async function refreshAccount() {
   if (useAccountStore.getState().status !== 'signed-in') useAccountStore.setState({ status: 'loading' });
   try {
     const me = await request('/v1/me');
+    // Signed out, or another account signed in, while this was on its way:
+    // its answer is about a session that's gone, so it must not name the account.
+    if (tokenCache !== token) return null;
     useAccountStore.setState({ status: 'signed-in', me });
     return me;
   } catch (error) {
@@ -420,6 +429,38 @@ export async function uploadCloudCopy({ slug, name, text, body = null, etag = nu
   const data = await res.json();
   refreshAccount();
   return { universe: data.universe, etag: res.headers.get('ETag') };
+}
+
+const SNAPSHOT_ID = /^snp_[A-Za-z0-9_-]{16,40}$/;
+
+/** A cloud universe's version history, newest first: [{ id, saved_at, size_bytes }]. */
+export async function listCloudSnapshots(slug) {
+  if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
+  const { snapshots } = await request(`/v1/universes/${slug}/snapshots`);
+  return Array.isArray(snapshots) ? snapshots.filter((s) => SNAPSHOT_ID.test(s?.id || '')) : [];
+}
+
+/** One past version of a cloud universe, as the universe file's bytes. */
+export async function downloadCloudSnapshot(slug, snapshotId) {
+  if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
+  if (!SNAPSHOT_ID.test(snapshotId || '')) throw new AccountError('invalid_snapshot', 0);
+  const res = await request(`/v1/universes/${slug}/snapshots/${snapshotId}`, { raw: true, timeoutMs: TRANSFER_TIMEOUT_MS });
+  return { bytes: new Uint8Array(await res.arrayBuffer()) };
+}
+
+/** Over the plan's universe count after a downgrade: the universe that keeps Redstring Cloud. */
+export async function keepCloudUniverse(slug) {
+  if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
+  const result = await request(`/v1/universes/${slug}/keep`, { method: 'POST' });
+  await refreshAccount();
+  return result;
+}
+
+/** The person dismissed a notice the app showed. */
+export async function dismissNotice(id) {
+  if (!/^ntc_[A-Za-z0-9_-]{16,40}$/.test(id || '')) throw new AccountError('invalid_notice', 0);
+  await request(`/v1/notices/${id}/seen`, { method: 'POST' });
+  await refreshAccount();
 }
 
 /** The text of a cloud copy, for opening as a new universe. */

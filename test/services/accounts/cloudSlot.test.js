@@ -35,12 +35,12 @@ beforeEach(async () => {
   localStorage.clear();
   __resetAccountsForTests({ open: () => {} });
   await setSecret(SESSION_SECRET, TOKEN);
-  useAccountStore.setState({ status: 'signed-in', me: null, config: null, notice: null, busy: null });
+  useAccountStore.setState({ status: 'signed-in', me: { user: { id: 'acct-ada' } }, config: null, notice: null, busy: null });
   __resetCloudSlotForTests({ delay: 20 });
   globalThis.fetch = vi.fn(async (url, init) => {
     if (init?.method === 'PUT') return jsonResponse(201, { universe: { slug: 'my-map' } }, { ETag: '"e2"' });
     if (String(url).endsWith('/v1/universes')) return jsonResponse(200, { universes: [] });
-    return jsonResponse(200, { user: { id: 'u' }, identities: [], plan: { id: 'free' }, usage: { bytes: 0, universes: 0 } });
+    return jsonResponse(200, { user: { id: 'acct-ada' }, identities: [], plan: { id: 'free' }, usage: { bytes: 0, universes: 0 } });
   });
 });
 
@@ -58,7 +58,7 @@ describe('Redstring Cloud slot', () => {
     expect(ArrayBuffer.isView(init.body)).toBe(true);
     expect(JSON.parse(new TextDecoder().decode(init.body))).toBeTypeOf('object');
     expect(init.headers['If-Match']).toBeUndefined();
-    expect(backend.getUniverse('u1').cloud).toMatchObject({ enabled: true, slug: 'my-map', etag: '"e2"', lastSavedUserNodes: 2 });
+    expect(backend.getUniverse('u1').cloud).toMatchObject({ enabled: true, slug: 'my-map', accountId: 'acct-ada', etag: '"e2"', lastSavedUserNodes: 2 });
   });
 
   it('asks before taking over a cloud name that already holds a copy', async () => {
@@ -73,7 +73,7 @@ describe('Redstring Cloud slot', () => {
   });
 
   it('coalesces saves into one upload that sends the last etag it saw', async () => {
-    const backend = fakeBackend({ enabled: true, slug: 'my-map', etag: '"e1"', lastSavedUserNodes: 1 });
+    const backend = fakeBackend({ enabled: true, slug: 'my-map', accountId: 'acct-ada', etag: '"e1"', lastSavedUserNodes: 1 });
     queueCloudPush(backend, 'u1', makeState(['a']));
     queueCloudPush(backend, 'u1', makeState(['a', 'b']));
     queueCloudPush(backend, 'u1', makeState(['a', 'b', 'c']));
@@ -84,7 +84,7 @@ describe('Redstring Cloud slot', () => {
   });
 
   it('never replaces a cloud copy that has things with an empty universe', async () => {
-    const backend = fakeBackend({ enabled: true, slug: 'my-map', etag: '"e1"', lastSavedUserNodes: 40 });
+    const backend = fakeBackend({ enabled: true, slug: 'my-map', accountId: 'acct-ada', etag: '"e1"', lastSavedUserNodes: 40 });
     const result = await pushCloudNow(backend, 'u1', makeState([]));
     expect(result.error).toBe('empty_refused');
     expect(puts()).toHaveLength(0);
@@ -94,7 +94,7 @@ describe('Redstring Cloud slot', () => {
     fetch.mockImplementation(async (url, init) => (init?.method === 'PUT' && init.headers['If-Match']
       ? jsonResponse(412, { error: 'changed_elsewhere' })
       : init?.method === 'PUT' ? jsonResponse(200, { universe: {} }, { ETag: '"e9"' }) : jsonResponse(200, {})));
-    const backend = fakeBackend({ enabled: true, slug: 'my-map', etag: '"old"', lastSavedUserNodes: 1 });
+    const backend = fakeBackend({ enabled: true, slug: 'my-map', accountId: 'acct-ada', etag: '"old"', lastSavedUserNodes: 1 });
     expect((await pushCloudNow(backend, 'u1', makeState(['a']))).error).toBe('changed_elsewhere');
     expect(cloudStatusFor('u1').status).toBe('conflict');
     // Later saves wait for the person's choice.
@@ -105,10 +105,10 @@ describe('Redstring Cloud slot', () => {
   });
 
   it('pushes nothing when signed out, read only, slot off or a slot conflict is open', async () => {
-    const on = { enabled: true, slug: 'my-map', etag: null };
+    const on = { enabled: true, slug: 'my-map', accountId: 'acct-ada', etag: null };
     useAccountStore.setState({ status: 'signed-out' });
     expect((await pushCloudNow(fakeBackend(on), 'u1', makeState(['a']))).skipped).toBe('signed_out');
-    useAccountStore.setState({ status: 'signed-in' });
+    useAccountStore.setState({ status: 'signed-in', me: { user: { id: 'acct-ada' } } });
     const other = await pushCloudNow(fakeBackend(on), 'u1', { ...makeState(['a']), _universeSlug: 'u2' });
     expect(other.skipped).toBe('wrong_universe');
     const ro = fakeBackend(on);
@@ -124,7 +124,7 @@ describe('Redstring Cloud slot', () => {
   });
 
   it('turning it off cancels a queued upload and keeps the cloud copy', async () => {
-    const backend = fakeBackend({ enabled: true, slug: 'my-map', etag: '"e1"' });
+    const backend = fakeBackend({ enabled: true, slug: 'my-map', accountId: 'acct-ada', etag: '"e1"' });
     queueCloudPush(backend, 'u1', makeState(['a']));
     await detachCloud(backend, 'u1');
     await new Promise((r) => setTimeout(r, 40));
@@ -150,7 +150,7 @@ describe('starting a universe in the cloud from onboarding', () => {
     const state = { ...makeState([]), _universeSlug: 'new-uni' };
     const result = await startUniverseInCloud(b, { universeName: 'Field Notes', ensureUniverse: b.ensureUniverse, getState: () => state });
     expect(result).toEqual({ slug: 'new-uni', cloudSlug: 'field-notes' });
-    expect(b.rows.get('new-uni').cloud).toMatchObject({ enabled: true, slug: 'field-notes', etag: '"e2"' });
+    expect(b.rows.get('new-uni').cloud).toMatchObject({ enabled: true, slug: 'field-notes', accountId: 'acct-ada', etag: '"e2"' });
     expect(puts()).toHaveLength(1);
   });
 
@@ -187,7 +187,7 @@ describe('starting a universe in the cloud from onboarding', () => {
 describe('the cloud slot on a universe record', () => {
   it('survives normalising, so it is kept with the universe list', async () => {
     const { universeBackend } = await import('../../../src/services/universeBackend.js');
-    const cloud = { enabled: true, slug: 'my-map', etag: '"e1"', lastSaved: '2026-12-29T00:00:00.000Z', lastSavedUserNodes: 3 };
+    const cloud = { enabled: true, slug: 'my-map', accountId: 'acct-ada', etag: '"e1"', lastSaved: '2026-12-29T00:00:00.000Z', lastSavedUserNodes: 3 };
     const once = universeBackend.safeNormalizeUniverse({ slug: 'u1', name: 'My Map', cloud });
     expect(once.cloud).toEqual(cloud);
     // As saveToStorage writes it and loadFromStorage reads it back.

@@ -1,6 +1,6 @@
 import React from 'react';
-import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import CloudSlot from '../../src/components/universe-manager/CloudSlot.jsx';
 import useAccountStore from '../../src/services/accounts/accountStore.js';
 import { __setAccountsUrlForTests } from '../../src/services/accounts/accountsConfig.js';
@@ -13,7 +13,7 @@ beforeEach(() => {
   cleanup();
   __setAccountsUrlForTests('https://accounts.example.test');
   __resetCloudSlotForTests();
-  useAccountStore.setState({ status: 'signed-in', me: null });
+  useAccountStore.setState({ status: 'signed-in', me: { user: { id: 'acct-ada' } } });
 });
 
 describe('the Redstring Cloud storage slot', () => {
@@ -39,17 +39,73 @@ describe('the Redstring Cloud storage slot', () => {
 
   it("isn't there at all in a build without accounts", () => {
     __setAccountsUrlForTests(null);
-    useAccountStore.setState({ status: 'signed-in' });
-    const again = render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map' })} theme={theme} />);
+    useAccountStore.setState({ status: 'signed-in', me: { user: { id: 'acct-ada' } } });
+    const again = render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map', accountId: 'acct-ada' })} theme={theme} />);
     expect(again.container.textContent).toBe('');
   });
 
   it('shows a slot that is on, and the choice when the cloud copy changed elsewhere', () => {
     useCloudSlotStore.setState({ bySlug: { u1: { status: 'conflict', error: 'changed_elsewhere' } } });
-    render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map' })} theme={theme} />);
+    render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map', accountId: 'acct-ada' })} theme={theme} />);
     expect(screen.getByText('Redstring Cloud')).toBeTruthy();
     expect(screen.getByText(/changed on another device/)).toBeTruthy();
     expect(screen.getByText('Keep this one')).toBeTruthy();
     expect(screen.getByText('Open the cloud copy')).toBeTruthy();
+  });
+  it("shows another account's universe as theirs, with nothing to press that writes", () => {
+    useAccountStore.setState({ status: 'signed-in', me: { user: { id: 'acct-bob' } } });
+    useCloudSlotStore.setState({ bySlug: { u1: { status: 'conflict', error: 'changed_elsewhere' } } });
+    const { container } = render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map', accountId: 'acct-ada' })} theme={theme} />);
+    expect(container.querySelector('[data-cloud-slot-state="other-account"]')).toBeTruthy();
+    expect(screen.getByText(/Saved in another Redstring account/)).toBeTruthy();
+    expect(screen.queryByText('Keep this one')).toBeNull();
+    expect(screen.queryByText('Open the cloud copy')).toBeNull();
+    expect(container.querySelector('button[title="Save to the cloud now"]').disabled).toBe(true);
+  });
+
+  it('says a slot linked before owners were recorded is paused', () => {
+    const { container } = render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map', etag: '"e1"' })} theme={theme} />);
+    expect(container.querySelector('[data-cloud-slot-state="owner-unknown"]')).toBeTruthy();
+    expect(screen.getByText(/paused until the account that saved it signs in/)).toBeTruthy();
+  });
+  it('lists earlier versions on request, with Restore only for the open universe', async () => {
+    const { __resetAccountsForTests, SESSION_SECRET } = await import('../../src/services/accounts/accountsClient.js');
+    const { __setSecretBackendForTests, setSecret } = await import('../../src/utils/secureStore.js');
+    __setSecretBackendForTests(null);
+    __resetAccountsForTests({ open: () => {} });
+    await setSecret(SESSION_SECRET, `rss_${'d'.repeat(43)}`);
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ snapshots: [
+      { id: 'snp_aaaaaaaaaaaaaaaaaaaa', saved_at: Date.UTC(2026, 11, 28, 15), size_bytes: 2048 },
+      { id: 'snp_bbbbbbbbbbbbbbbbbbbb', saved_at: Date.UTC(2026, 11, 21, 15), size_bytes: 1024 }
+    ] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const { container } = render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map', accountId: 'acct-ada' })} theme={theme} />);
+    expect(container.querySelector('[data-cloud-history]')).toBeNull();
+    fireEvent.click(container.querySelector('button[title="Earlier versions"]'));
+    await waitFor(() => expect(container.querySelectorAll('[data-snapshot]').length).toBe(2));
+    expect(String(fetch.mock.calls[0][0])).toMatch(/\/v1\/universes\/my-map\/snapshots$/);
+    expect(screen.getAllByText('Restore')[0].closest('button').disabled).toBe(true);
+    expect(screen.getAllByText('Open a copy')).toHaveLength(2);
+  });
+});
+
+
+describe('an edit made in a mirrored repository', () => {
+  it('shows only when there is one, offers both choices for a readable one and only Skip otherwise', async () => {
+    const { default: MirrorEditNotice } = await import('../../src/components/universe-manager/MirrorEditNotice.jsx');
+    const { useGitMirrorStore } = await import('../../src/services/gitMirror.js');
+    useGitMirrorStore.setState({ bySlug: {} });
+    const first = render(<MirrorEditNotice universe={{ slug: 'u1' }} theme={theme} />);
+    expect(first.container.textContent).toBe('');
+    first.unmount();
+    useGitMirrorStore.setState({ bySlug: { u1: { sha: 'x', readable: true } } });
+    const second = render(<MirrorEditNotice universe={{ slug: 'u1' }} theme={theme} />);
+    expect(screen.getByText(/changed outside Redstring/)).toBeTruthy();
+    expect(screen.getByText('Bring it in')).toBeTruthy();
+    expect(screen.getByText('Skip it')).toBeTruthy();
+    second.unmount();
+    useGitMirrorStore.setState({ bySlug: { u1: { sha: 'x', readable: false } } });
+    render(<MirrorEditNotice universe={{ slug: 'u1' }} theme={theme} />);
+    expect(screen.queryByText('Bring it in')).toBeNull();
+    expect(screen.getByText(/can only be skipped/)).toBeTruthy();
   });
 });
