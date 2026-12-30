@@ -15,7 +15,7 @@ import useAccountStore from '../../services/accounts/accountStore.js';
 import { accountsEnabled } from '../../services/accounts/accountsConfig.js';
 import {
   useCloudSlotStore, attachCloud, detachCloud, pushCloudNow, openCloudUniverse, describeCloudStatus,
-  isCloudPrimary, noteCloudPrimary
+  isCloudPrimary, noteCloudPrimary, cloudOwnership
 } from '../../services/accounts/cloudSlot.js';
 import SourceOfTruthPill from './shared/SourceOfTruthPill.jsx';
 import universeBackend from '../../services/universeBackend.js';
@@ -27,10 +27,13 @@ const ERROR_WORDS = {
   storage_limit: 'Your cloud storage is full.',
   signed_out: 'Sign in to Redstring Cloud first, in Settings › Account.',
   network_error: "Couldn't reach Redstring Cloud.",
+  other_account: 'This universe is saved in another Redstring account. Make a copy of it to save it to yours.',
 };
 
 export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim = false }) {
   const accountStatus = useAccountStore((s) => s.status);
+  // Read so the slot redraws when a different account signs in.
+  useAccountStore((s) => s.me?.user?.id || null);
   const live = useCloudSlotStore((s) => s.bySlug[universe.slug]);
   const [busy, setBusy] = useState(false);
   const cloud = universe.raw?.cloud || universe.cloud || null;
@@ -38,6 +41,10 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
   const signedIn = accountStatus === 'signed-in';
   const primary = typeof live?.primary === 'boolean' ? live.primary : isCloudPrimary(universe) || isCloudPrimary(universe.raw);
   const repoLinked = !!(universe.raw?.gitRepo?.linkedRepo);
+  const owner = cloudOwnership(universe.raw || universe);
+  // Another account's universe, or one linked before owners were recorded: shown, never written.
+  const ownerStop = enabled && signedIn && (owner === 'other' || owner === 'unknown');
+  const mine = signedIn && !ownerStop;
 
   if (!accountsEnabled()) return null;
 
@@ -113,18 +120,18 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
     await openCloudUniverse(universeBackend, cloud.slug, `${universe.name || cloud.slug} (cloud copy)`, { asCopy: true });
   });
 
-  const status = live?.status || 'idle';
+  const status = ownerStop ? (owner === 'other' ? 'other-account' : 'owner-unknown') : (live?.status || 'idle');
   const description = !enabled
     ? (signedIn ? 'Not saving here yet. One press keeps a copy in your cloud as you work.' : 'Sign in to keep this universe in your Redstring Cloud.')
-    : status === 'idle' && cloud.lastSaved
+    : !ownerStop && status === 'idle' && cloud.lastSaved
       ? `Saving here. Last saved ${new Date(cloud.lastSaved).toLocaleString()}.`
-      : describeCloudStatus(live || { status: 'idle' });
+      : describeCloudStatus(ownerStop ? { status } : (live || { status: 'idle' }));
   const openAccount = () => window.dispatchEvent(new CustomEvent('openSettingsModal', { detail: { section: 'account' } }));
 
   return (
     <div
       data-cloud-slot={universe.slug}
-      data-cloud-slot-state={enabled ? (primary ? 'primary' : 'on') : signedIn ? 'ready' : 'signed-out'}
+      data-cloud-slot-state={ownerStop ? status : enabled ? (primary ? 'primary' : 'on') : signedIn ? 'ready' : 'signed-out'}
       style={{ padding: 8, backgroundColor: theme.canvas.bg, borderRadius: 6, border: `2px solid ${enabled && primary ? theme.canvas.brand : theme.canvas.border}`, display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '100%', overflow: 'hidden' }}
     >
       <div style={layout.headerStyle}>
@@ -151,7 +158,7 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
             size={layout.buttonSize}
             style={layout.buttonStyle}
             title="Save to the cloud now"
-            disabled={busy || !signedIn || status === 'conflict'}
+            disabled={busy || !mine || status === 'conflict'}
             onClick={() => run(() => pushCloudNow(universeBackend, universe.slug, state()))}
           />
           <PanelIconButton
@@ -164,14 +171,14 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
           />
         </div>}
       </div>
-      <div style={{ fontSize: '0.68rem', color: status === 'conflict' || status === 'error' ? theme.canvas.brand : theme.canvas.textSecondary }}>
+      <div style={{ fontSize: '0.68rem', color: status === 'conflict' || status === 'error' || ownerStop ? theme.canvas.brand : theme.canvas.textSecondary }}>
         {description}
       </div>
       {enabled && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <SourceOfTruthPill
             isSourceOfTruth={primary}
-            canToggle={!primary && signedIn && !repoLinked && status !== 'conflict' && !busy}
+            canToggle={!primary && mine && !repoLinked && status !== 'conflict' && !busy}
             onSelect={makePrimary}
           />
           {!primary && repoLinked && (
@@ -181,7 +188,7 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
           )}
         </div>
       )}
-      {status === 'conflict' && (
+      {status === 'conflict' && mine && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <PanelIconButton icon={Upload} label="Keep this one" size={12} variant="outline" style={{ fontSize: '0.7rem' }} disabled={busy} onClick={keepThis} />
           <PanelIconButton icon={Download} label="Open the cloud copy" size={12} variant="outline" style={{ fontSize: '0.7rem' }} disabled={busy} onClick={openTheirs} />

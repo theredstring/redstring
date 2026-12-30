@@ -23,7 +23,7 @@ import { slotsHaveEqualKnowledge } from './semanticHash.js';
 import { serializeRedstring, parseRedstringBytes, bytesToTextIfSmall, isBlankBytes } from '../formats/universeBytes.js';
 import { countUserPrototypes, isRecognizedShape, isEffectivelyEmpty } from '../formats/userDataCounts.js';
 import { checkDestinationBeforeEmptyWrite, isConfirmedNotFound } from './emptyWriteGuard.js';
-import { queueCloudPush, loadFromCloud, readCloudCopy, decideCloudLoad, markCloudConflict, markCloudOffline, pushCloudNow } from './accounts/cloudSlot.js';
+import { queueCloudPush, loadFromCloud, readCloudCopy, decideCloudLoad, markCloudConflict, markCloudOffline, pushCloudNow, cloudOwnership } from './accounts/cloudSlot.js';
 import { decideSlotConflict } from './slotConflictDecision.js';
 import repoDiscoveryCache from './repoDiscoveryCache.js';
 import { freeRepoTarget } from './universeUpload.js';
@@ -4571,7 +4571,14 @@ class UniverseBackend {
       const fromBrowser = universe.browserStorage?.enabled ? await this.loadFromBrowserStorage(universe) : null;
       return fromBrowser ? { state: fromBrowser, source: SOURCE_OF_TRUTH.BROWSER } : null;
     };
-    const [device, cloud] = await Promise.all([readDevice(), readCloudCopy(universe)]);
+    // Another account's universe stays closed here: the list is on this device,
+    // but the universe belongs to whoever saved it to their cloud.
+    if (cloudOwnership(universe) === 'other') {
+      const error = new Error(`${universe.name || slug} is saved in another Redstring account. Sign in as that account to open it.`);
+      error.code = 'CLOUD_OTHER_ACCOUNT';
+      throw error;
+    }
+    const [device, cloud] = await Promise.all([readDevice(), readCloudCopy(universe, { backend: this })]);
     const meta = universe.cloud || universe.raw?.cloud || {};
     const decision = decideCloudLoad({ device: device?.state || null, cloud, meta });
     umLog(`[UniverseBackend] Cloud-primary load for ${slug}:`, { cloud: cloud.state, device: device?.source || null, ...decision });
@@ -4590,7 +4597,10 @@ class UniverseBackend {
       return this.syncAndReturn(universe, cloud.storeState, { source: SOURCE_OF_TRUTH.CLOUD, allowPermissionPrompt });
     }
 
-    if (decision.offline) {
+    if (decision.offline === 'owner_unknown') {
+      // The slot already says why it's paused; this device's copy opens and nothing uploads.
+      this.notifyStatus('warning', `Opened this device's copy of ${universe.name || slug}. Saving to Redstring Cloud is paused until the account that saved it signs in.`);
+    } else if (decision.offline) {
       markCloudOffline(slug, decision.offline);
       this.notifyStatus('warning', decision.offline === 'signed_out'
         ? 'Signed out of Redstring Cloud. Opened this device\'s copy; changes upload when you sign in.'

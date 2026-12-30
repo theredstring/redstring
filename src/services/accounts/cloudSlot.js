@@ -9,8 +9,19 @@
  * that was opened from the cloud and lives only in this browser.
  *
  * What is kept on the universe (universe.cloud, saved with the registry):
- *   enabled, slug (its name in the cloud), etag (of the copy last written or
- *   read), lastSaved, lastSavedUserNodes.
+ *   enabled, slug (its name in the cloud), accountId (the Redstring account
+ *   whose cloud holds it), etag (of the copy last written or read), lastSaved,
+ *   lastSavedUserNodes, dirty.
+ *
+ * One account's cloud universe never reaches another account. The universe
+ * list lives on the device, so a second person signing in on the same
+ * computer sees the first person's universes there; their slots stay paused
+ * (status 'other-account'): nothing uploads, nothing is read from the second
+ * account's cloud under that name, and a clash can't be resolved by writing
+ * the first account's universe into the second account. A slot linked before
+ * owners were recorded ('owner-unknown') is paused the same way until the
+ * signed-in account proves it holds that exact version (its cloud copy has
+ * the etag this device last saw); no owner is ever guessed.
  * What is only live (useCloudSlotStore): status and the last error, for the UI.
  *
  * Safety, in the same spirit as the other slots:
@@ -47,6 +58,56 @@ const setStatus = (slug, status, error = null, extra = {}) => {
 export const cloudStatusFor = (slug) => useCloudSlotStore.getState().bySlug[slug] || { status: 'idle', error: null };
 
 const signedIn = () => useAccountStore.getState().status === 'signed-in';
+
+/** The signed-in account's id, or null. */
+export const currentAccountId = () => {
+  const s = useAccountStore.getState();
+  return s.status === 'signed-in' && typeof s.me?.user?.id === 'string' && s.me.user.id ? s.me.user.id : null;
+};
+
+const bareEtag = (etag) => (typeof etag === 'string' ? etag.replace(/^W\//, '').replace(/^"|"$/g, '') : null);
+
+/**
+ * Whose cloud a universe's slot belongs to, against who is signed in now.
+ * @returns {'none'|'mine'|'other'|'unknown'|'signed-out'}
+ *   none: no cloud slot. unknown: linked before owners were recorded.
+ *   signed-out: has an owner, and no one is signed in.
+ */
+export function cloudOwnership(universe) {
+  const cloud = cloudOf(universe);
+  if (!cloud?.slug) return 'none';
+  if (!cloud.accountId) return 'unknown';
+  const me = currentAccountId();
+  if (!me) return 'signed-out';
+  return cloud.accountId === me ? 'mine' : 'other';
+}
+
+/**
+ * cloudOwnership, after trying once to settle an unknown owner from proof:
+ * the signed-in account's cloud holds a copy under this name with exactly the
+ * etag this device last saw. Records the owner only then.
+ */
+async function settleOwner(backend, slug) {
+  const universe = backend.getUniverse?.(slug);
+  const owner = cloudOwnership(universe);
+  if (owner !== 'unknown') return owner;
+  const me = currentAccountId();
+  const cloud = cloudOf(universe);
+  if (!me || !bareEtag(cloud?.etag)) return 'unknown';
+  let proven = false;
+  try {
+    proven = (await listCloudUniverses()).some((u) => u.slug === cloud.slug && bareEtag(u.etag) === bareEtag(cloud.etag));
+  } catch { return 'unknown'; }
+  if (!proven) return 'unknown';
+  const latest = cloudOf(backend.getUniverse?.(slug)) || cloud;
+  await backend.updateUniverse(slug, { cloud: { ...latest, accountId: me } }, { silent: true });
+  return 'mine';
+}
+
+const OWNER_STOP = {
+  other: { status: 'other-account', code: 'other_account' },
+  unknown: { status: 'owner-unknown', code: 'owner_unknown' }
+};
 
 const pending = new Map(); // universe slug -> { timer, state }
 const inflight = new Map(); // universe slug -> the upload running now, so uploads go one at a time
@@ -104,6 +165,8 @@ const statusForError = (error) => {
   if (code === 'changed_elsewhere') return ['conflict', code];
   if (code === 'network_error') return ['offline', code];
   if (code === 'signed_out') return ['signed-out', code];
+  if (code === 'other_account') return ['other-account', code];
+  if (code === 'owner_unknown') return ['owner-unknown', code];
   return ['error', code];
 };
 
@@ -134,6 +197,13 @@ async function pushOnce(backend, slug, state, { replace = false } = {}) {
   if (!signedIn()) {
     setStatus(slug, 'signed-out');
     return { ok: false, skipped: 'signed_out' };
+  }
+  // Before anything else, replacing included: only the owning account writes.
+  const owner = await settleOwner(backend, slug);
+  if (owner !== 'mine') {
+    const stop = OWNER_STOP[owner] || { status: 'signed-out', code: 'signed_out' };
+    setStatus(slug, stop.status, stop.code);
+    return { ok: false, skipped: stop.code };
   }
   if (!replace && cloudStatusFor(slug).status === 'conflict') return { ok: false, skipped: 'conflict' };
   // A state stamped for another universe is never written under this one.
@@ -183,14 +253,17 @@ async function pushOnce(backend, slug, state, { replace = false } = {}) {
 export async function attachCloud(backend, slug, state, { replace = false } = {}) {
   const universe = backend.getUniverse?.(slug);
   if (!universe) throw new AccountError('no_universe', 0);
-  if (!signedIn()) throw new AccountError('signed_out', 401);
+  const me = currentAccountId();
+  if (!signedIn() || !me) throw new AccountError('signed_out', 401);
+  // Another account's universe stays with that account; make a copy to save it to yours.
+  if (cloudOwnership(universe) === 'other') throw new AccountError('other_account', 403);
   const cloudSlug = cloudOf(universe)?.slug || cloudSlugFor(universe.name || slug);
   if (!replace) {
     const existing = (await listCloudUniverses()).find((u) => u.slug === cloudSlug);
     if (existing) return { ok: false, exists: existing };
   }
   const prior = cloudOf(universe) || {};
-  await backend.updateUniverse(slug, { cloud: { ...prior, enabled: true, slug: cloudSlug, etag: null } });
+  await backend.updateUniverse(slug, { cloud: { ...prior, enabled: true, slug: cloudSlug, etag: null, accountId: me } });
   if (!state) {
     // Nothing loaded for it yet: its first save writes the first copy.
     setStatus(slug, 'idle', null, { enabled: true });
@@ -207,10 +280,10 @@ export async function attachCloud(backend, slug, state, { replace = false } = {}
  * failing in the background.
  */
 export async function startUniverseInCloud(backend, { universeName, ensureUniverse, getState, reuseSlug = null }) {
-  if (!signedIn()) throw new AccountError('signed_out', 401);
+  if (!signedIn() || !currentAccountId()) throw new AccountError('signed_out', 401);
   const cloudSlug = cloudSlugFor(universeName);
   const reused = reuseSlug ? backend.getUniverse?.(reuseSlug) : null;
-  if (cloudOf(reused)?.enabled && cloudOf(reused)?.slug === cloudSlug) return { slug: reuseSlug, cloudSlug };
+  if (cloudOf(reused)?.enabled && cloudOf(reused)?.slug === cloudSlug && cloudOwnership(reused) === 'mine') return { slug: reuseSlug, cloudSlug };
   const existing = (await listCloudUniverses()).find((u) => u.slug === cloudSlug);
   if (existing) {
     throw Object.assign(new AccountError('cloud_name_taken', 409), { existingName: existing.name || cloudSlug });
@@ -255,10 +328,16 @@ export const markCloudOffline = (slug, code = 'network_error') => setStatus(slug
  * Read the cloud copy for a load, saying why when there isn't one.
  * @returns {Promise<{state: 'ok', storeState, etag} | {state: 'missing'} | {state: 'unreachable', code}>}
  */
-export async function readCloudCopy(universe) {
+export async function readCloudCopy(universe, { backend = null } = {}) {
   const cloud = cloudOf(universe);
   if (!cloud?.enabled || !cloud.slug) return { state: 'unreachable', code: 'not_enabled' };
   if (!signedIn()) return { state: 'unreachable', code: 'signed_out' };
+  const owner = backend && universe?.slug ? await settleOwner(backend, universe.slug) : cloudOwnership(universe);
+  if (owner !== 'mine') {
+    const stop = OWNER_STOP[owner] || { status: 'signed-out', code: 'signed_out' };
+    setStatus(universe.slug, stop.status, stop.code);
+    return { state: 'unreachable', code: stop.code };
+  }
   try {
     const { bytes, etag } = await downloadCloudCopy(cloud.slug, { bytes: true });
     const data = await parseRedstringBytes(bytes);
@@ -302,7 +381,7 @@ export function decideCloudLoad({ device, cloud, meta }) {
 /** The cloud copy as store state, with the etag it was read at. Null when there is none. */
 export async function loadFromCloud(universe) {
   const cloud = cloudOf(universe);
-  if (!cloud?.enabled || !cloud.slug || !signedIn()) return null;
+  if (!cloud?.enabled || !cloud.slug || !signedIn() || cloudOwnership(universe) !== 'mine') return null;
   try {
     const { bytes, etag } = await downloadCloudCopy(cloud.slug, { bytes: true });
     const data = await parseRedstringBytes(bytes);
@@ -320,10 +399,13 @@ export async function loadFromCloud(universe) {
  * cloud slot on. Nothing that already exists here is replaced.
  */
 export async function openCloudUniverse(backend, cloudSlug, name, { asCopy = false } = {}) {
-  // A universe here already saves to this cloud copy: go to it rather than
-  // make a second one writing the same copy.
+  const me = currentAccountId();
+  if (!signedIn() || !me) throw new AccountError('signed_out', 401);
+  // A universe here already saves to this account's copy: go to it rather than
+  // make a second one writing the same copy. Another account's universe of
+  // the same name is not it.
   if (!asCopy) {
-    const already = (backend.getAllUniverses?.() || []).find((u) => cloudOf(u)?.enabled && cloudOf(u)?.slug === cloudSlug);
+    const already = (backend.getAllUniverses?.() || []).find((u) => cloudOf(u)?.enabled && cloudOf(u)?.slug === cloudSlug && cloudOf(u)?.accountId === me);
     if (already) {
       await backend.switchActiveUniverse(already.slug);
       return { slug: already.slug, existing: true };
@@ -346,7 +428,7 @@ export async function openCloudUniverse(backend, cloudSlug, name, { asCopy = fal
   const slug = created?.slug;
   if (!slug) throw new AccountError('no_universe', 0);
   await backend.updateUniverse(slug, {
-    cloud: { enabled: !asCopy, slug: cloudSlug, etag: etag || null, lastSaved: new Date().toISOString(), lastSavedUserNodes: countUserPrototypes(storeState) }
+    cloud: { enabled: !asCopy, slug: cloudSlug, accountId: me, etag: etag || null, lastSaved: new Date().toISOString(), lastSavedUserNodes: countUserPrototypes(storeState) }
   });
   backend.storeOperations?.loadUniverseFromFile?.({ ...storeState, _universeSlug: slug });
   try {
@@ -364,6 +446,8 @@ export function describeCloudStatus({ status, error } = {}) {
     case 'offline': return "Couldn't reach Redstring Cloud. It will try again on the next save.";
     case 'signed-out': return 'Sign in to Redstring Cloud to keep saving here.';
     case 'conflict': return 'The cloud copy changed on another device. Choose which to keep.';
+    case 'other-account': return 'Saved in another Redstring account. Sign in as that account to save or open it here.';
+    case 'owner-unknown': return 'Linked before Redstring recorded whose cloud it is. Saving is paused until the account that saved it signs in, or turn it off and save it here again.';
     case 'error':
       switch (error) {
         case 'empty_refused': return 'This universe is empty, so it was not saved over the cloud copy.';

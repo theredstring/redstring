@@ -60,7 +60,7 @@ describe('loading a cloud-primary universe', () => {
   const universe = (cloud) => ({
     slug: 'cp', name: 'Cloud Primary', sourceOfTruth: 'cloud',
     localFile: { enabled: false }, gitRepo: { enabled: false }, browserStorage: { enabled: true, key: 'universe_cp' },
-    cloud: { enabled: true, slug: 'cloud-primary', ...cloud }
+    cloud: { enabled: true, slug: 'cloud-primary', accountId: 'acct-ada', ...cloud }
   });
   let rows;
   const makeBackend = (deviceState) => {
@@ -96,7 +96,7 @@ describe('loading a cloud-primary universe', () => {
     localStorage.clear();
     __resetAccountsForTests({ open: () => {} });
     await setSecret(SESSION_SECRET, `rss_${'c'.repeat(43)}`);
-    useAccountStore.setState({ status: 'signed-in' });
+    useAccountStore.setState({ status: 'signed-in', me: { user: { id: 'acct-ada' } } });
     __resetCloudSlotForTests({ delay: 10 });
   });
 
@@ -148,7 +148,7 @@ describe('uploads for a cloud-primary universe', () => {
     localStorage.clear();
     __resetAccountsForTests({ open: () => {} });
     await setSecret(SESSION_SECRET, `rss_${'c'.repeat(43)}`);
-    useAccountStore.setState({ status: 'signed-in' });
+    useAccountStore.setState({ status: 'signed-in', me: { user: { id: 'acct-ada' } } });
     __resetCloudSlotForTests({ delay: 10 });
   });
 
@@ -162,9 +162,10 @@ describe('uploads for a cloud-primary universe', () => {
         n += 1;
         return new Response(JSON.stringify({ universe: {} }), { status: 200, headers: { 'Content-Type': 'application/json', ETag: `"v${n}"` } });
       }
-      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      // Anything else is the account read: the same account stays signed in.
+      return new Response(JSON.stringify({ user: { id: 'acct-ada' }, identities: [], plan: { id: 'cloud' }, usage: { bytes: 0, universes: 1 } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     });
-    const rows = new Map([['u1', { slug: 'u1', name: 'One', sourceOfTruth: 'cloud', cloud: { enabled: true, slug: 'one', etag: '"v0"', lastSavedUserNodes: 1 } }]]);
+    const rows = new Map([['u1', { slug: 'u1', name: 'One', sourceOfTruth: 'cloud', cloud: { enabled: true, slug: 'one', accountId: 'acct-ada', etag: '"v0"', lastSavedUserNodes: 1 } }]]);
     const b = { getUniverse: (s) => rows.get(s), updateUniverse: vi.fn(async (s, u) => { rows.set(s, { ...rows.get(s), ...u }); }) };
     queueCloudPush(b, 'u1', buildState(['a']));
     await vi.waitFor(() => expect(rows.get('u1').cloud.dirty).toBe(true));

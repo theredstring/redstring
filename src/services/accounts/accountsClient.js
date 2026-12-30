@@ -243,6 +243,9 @@ export async function refreshAccount() {
   if (useAccountStore.getState().status !== 'signed-in') useAccountStore.setState({ status: 'loading' });
   try {
     const me = await request('/v1/me');
+    // Signed out, or another account signed in, while this was on its way:
+    // its answer is about a session that's gone, so it must not name the account.
+    if (tokenCache !== token) return null;
     useAccountStore.setState({ status: 'signed-in', me });
     return me;
   } catch (error) {
