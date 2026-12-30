@@ -44,13 +44,37 @@ describe('the Redstring Cloud storage slot', () => {
     expect(again.container.textContent).toBe('');
   });
 
-  it('shows a slot that is on, and the choice when the cloud copy changed elsewhere', () => {
+  it('shows a slot that is on, and the choice when the cloud is only a copy and it changed elsewhere', () => {
     useCloudSlotStore.setState({ bySlug: { u1: { status: 'conflict', error: 'changed_elsewhere' } } });
     render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map', accountId: 'acct-ada' })} theme={theme} />);
     expect(screen.getByText('Redstring Cloud')).toBeTruthy();
     expect(screen.getByText(/changed on another device/)).toBeTruthy();
-    expect(screen.getByText('Keep this one')).toBeTruthy();
+    expect(screen.getByText('Save this one to the cloud')).toBeTruthy();
     expect(screen.getByText('Open the cloud copy')).toBeTruthy();
+  });
+
+  it("with the cloud as source of truth, a clash offers no way to write over it, only to keep a backup and take the cloud's", async () => {
+    const { default: backend } = await import('../../src/services/universeBackend.js');
+    const settle = vi.spyOn(backend, 'resolveCloudClash').mockResolvedValue({ ok: true, backup: 'b1' });
+    useCloudSlotStore.setState({ bySlug: { u1: { status: 'conflict', error: 'changed_elsewhere' } } });
+    render(<CloudSlot universe={{ ...universe({ enabled: true, slug: 'my-map', accountId: 'acct-ada' }), sourceOfTruth: 'cloud' }} theme={theme} />);
+    expect(screen.queryByText('Save this one to the cloud')).toBeNull();
+    expect(screen.queryByText('Keep this one')).toBeNull();
+    fireEvent.click(screen.getByText('Keep my changes as a backup, then open the cloud copy'));
+    await waitFor(() => expect(settle).toHaveBeenCalledWith('u1'));
+    settle.mockRestore();
+  });
+
+  it('points to the backup a clash left, and opens it', async () => {
+    const { default: backend } = await import('../../src/services/universeBackend.js');
+    const get = vi.spyOn(backend, 'getUniverse').mockImplementation((slug) => (slug === 'b1' ? { slug: 'b1', name: 'My Map (backup, Dec 30, 2:14 PM)' } : null));
+    const open = vi.spyOn(backend, 'switchActiveUniverse').mockResolvedValue(undefined);
+    const { container } = render(<CloudSlot universe={{ ...universe({ enabled: true, slug: 'my-map', accountId: 'acct-ada', lastBackup: { slug: 'b1', name: 'My Map (backup, Dec 30, 2:14 PM)' } }), sourceOfTruth: 'cloud' }} theme={theme} />);
+    expect(container.querySelector('[data-cloud-clash-backup="b1"]')).toBeTruthy();
+    expect(screen.getByText(/are in “My Map \(backup, Dec 30, 2:14 PM\)”/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Open it'));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('b1'));
+    get.mockRestore(); open.mockRestore();
   });
   it("shows another account's universe as theirs, with nothing to press that writes", () => {
     useAccountStore.setState({ status: 'signed-in', me: { user: { id: 'acct-bob' } } });
@@ -58,7 +82,7 @@ describe('the Redstring Cloud storage slot', () => {
     const { container } = render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map', accountId: 'acct-ada' })} theme={theme} />);
     expect(container.querySelector('[data-cloud-slot-state="other-account"]')).toBeTruthy();
     expect(screen.getByText(/Saved in another Redstring account/)).toBeTruthy();
-    expect(screen.queryByText('Keep this one')).toBeNull();
+    expect(screen.queryByText('Save this one to the cloud')).toBeNull();
     expect(screen.queryByText('Open the cloud copy')).toBeNull();
     expect(container.querySelector('button[title="Save to the cloud now"]').disabled).toBe(true);
   });

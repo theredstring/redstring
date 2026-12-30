@@ -24,7 +24,7 @@ import { slotsHaveEqualKnowledge } from './semanticHash.js';
 import { serializeRedstring, parseRedstringBytes, bytesToTextIfSmall, isBlankBytes } from '../formats/universeBytes.js';
 import { countUserPrototypes, isRecognizedShape, isEffectivelyEmpty } from '../formats/userDataCounts.js';
 import { checkDestinationBeforeEmptyWrite, isConfirmedNotFound } from './emptyWriteGuard.js';
-import { queueCloudPush, loadFromCloud, readCloudCopy, decideCloudLoad, markCloudConflict, markCloudOffline, pushCloudNow, cloudOwnership } from './accounts/cloudSlot.js';
+import { queueCloudPush, loadFromCloud, readCloudCopy, decideCloudLoad, markCloudConflict, markCloudOffline, pushCloudNow, cloudOwnership, noteCloudSaved, currentAccountId } from './accounts/cloudSlot.js';
 import { noteMirrorEdit, clearMirrorEdit } from './gitMirror.js';
 import { decideSlotConflict } from './slotConflictDecision.js';
 import repoDiscoveryCache from './repoDiscoveryCache.js';
@@ -4564,21 +4564,133 @@ class UniverseBackend {
    * opens one as decideCloudLoad says. Never returns an empty state: with
    * neither copy readable it throws, like every other load.
    */
+  /** This device's copy of a cloud-primary universe: the local file, else browser storage. */
+  async _readCloudPrimaryDevice(universe, { allowPermissionPrompt = true } = {}) {
+    if (universe.localFile?.enabled) {
+      try {
+        const fromFile = await this.loadFromLocalFile(universe, { allowPermissionPrompt });
+        if (fromFile) return { state: fromFile, source: SOURCE_OF_TRUTH.LOCAL };
+      } catch (error) {
+        umWarn(`[UniverseBackend] Cloud-primary ${universe.slug}: local file copy unreadable, trying browser storage:`, error?.message || error);
+      }
+    }
+    const fromBrowser = universe.browserStorage?.enabled ? await this.loadFromBrowserStorage(universe) : null;
+    return fromBrowser ? { state: fromBrowser, source: SOURCE_OF_TRUTH.BROWSER } : null;
+  }
+
+  /**
+   * A clash on a cloud-primary universe: the cloud copy is the source of
+   * truth, so it wins. Before it replaces anything here, the edits on this
+   * device that never reached it are kept as a universe of their own,
+   * "Name (backup, Dec 30, 2:14 PM)", in this browser's storage, and read
+   * back. Nothing is merged. If the backup can't be written and read back,
+   * this throws and nothing is replaced.
+   */
+  async _keepClashBackup(universe, deviceState) {
+    if (!deviceState) throw new Error('Nothing on this device to keep.');
+    const when = new Date();
+    const label = when.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const name = `${universe.name || universe.slug} (backup, ${label})`;
+    const slug = this.generateUniqueSlug(name);
+    this.universes.set(slug, this.safeNormalizeUniverse({
+      slug,
+      name,
+      sourceOfTruth: SOURCE_OF_TRUTH.BROWSER,
+      localFile: { enabled: false },
+      gitRepo: { enabled: false },
+      browserStorage: { enabled: true },
+      // Belongs to the same account as the universe: it closes or goes when that account signs out.
+      clashBackupOf: { slug: universe.slug, at: when.toISOString(), accountId: universe.cloud?.accountId || universe.raw?.cloud?.accountId || null }
+    }));
+    this.saveToStorage();
+    try {
+      await this._writeClashBackup(slug, deviceState);
+    } catch (error) {
+      this.universes.delete(slug);
+      this.saveToStorage();
+      throw error;
+    }
+    return this.getUniverse(slug);
+  }
+
+  async _writeClashBackup(slug, state) {
+    const backup = this.getUniverse(slug);
+    await this.saveToBrowserStorage(backup, exportToRedstring({ ...state, _universeSlug: slug }));
+    const back = await this.loadFromBrowserStorage(backup);
+    if (!back || countUserPrototypes(back) !== countUserPrototypes(state)) {
+      throw new Error('The backup could not be read back from this browser.');
+    }
+  }
+
+  async _noteClashBackup(universe, backup, cloudEtag) {
+    const meta = this.getUniverse(universe.slug)?.cloud || universe.cloud || {};
+    await this.updateUniverse(universe.slug, {
+      cloud: { ...meta, etag: cloudEtag || null, dirty: false, lastBackup: { slug: backup.slug, name: backup.name, at: new Date().toISOString() } }
+    }, { silent: true });
+    this.notifyStatus('info', `Another device saved a newer copy of ${universe.name || universe.slug} to Redstring Cloud, and that copy is open now. Your changes here that hadn't uploaded are kept in “${backup.name}”.`);
+    if (typeof window !== 'undefined') {
+      try { window.dispatchEvent(new CustomEvent('redstring:cloud-clash-backup', { detail: { slug: universe.slug, backupSlug: backup.slug } })); } catch { /* non-fatal */ }
+    }
+  }
+
+  /**
+   * A clash found while working (an upload refused because another device
+   * saved first) on a cloud-primary universe: keep this device's edits as a
+   * backup universe, then bring in the cloud copy. Edits made while the
+   * backup is being written go into it too. Without a readable cloud copy,
+   * or if the backup fails, nothing changes and the slot keeps showing the
+   * clash.
+   */
+  async resolveCloudClash(slug) {
+    let universe = this.getUniverse(slug);
+    if (!universe || universe.sourceOfTruth !== SOURCE_OF_TRUTH.CLOUD) return { ok: false, skipped: 'not_cloud_primary' };
+    if (cloudOwnership(universe) !== 'mine') return { ok: false, skipped: 'not_mine' };
+    this._resolvingClash = this._resolvingClash || new Set();
+    if (this._resolvingClash.has(slug)) return { ok: false, skipped: 'busy' };
+    this._resolvingClash.add(slug);
+    try {
+      const cloud = await readCloudCopy(universe, { backend: this });
+      if (cloud.state !== 'ok') {
+        markCloudConflict(slug);
+        return { ok: false, skipped: cloud.code || cloud.state };
+      }
+      const active = this.activeUniverseSlug === slug && typeof this.storeOperations?.getState === 'function';
+      let snapshot = active ? this.storeOperations.getState() : (await this._readCloudPrimaryDevice(universe, { allowPermissionPrompt: false }))?.state;
+      if (!snapshot || (snapshot._universeSlug && snapshot._universeSlug !== slug)) {
+        markCloudConflict(slug);
+        return { ok: false, skipped: 'no_device_copy' };
+      }
+      const backup = await this._keepClashBackup(universe, snapshot);
+      if (active) {
+        // Edits made while the backup was written go into it as well.
+        for (let tries = 0; tries < 3 && this.storeOperations.getState() !== snapshot; tries += 1) {
+          snapshot = this.storeOperations.getState();
+          await this._writeClashBackup(backup.slug, snapshot);
+        }
+        if (this.storeOperations.getState() !== snapshot || this.activeUniverseSlug !== slug) {
+          markCloudConflict(slug);
+          return { ok: false, skipped: 'still_editing', backup: backup.slug };
+        }
+      }
+      universe = this.getUniverse(slug);
+      await this._noteClashBackup(universe, backup, cloud.etag);
+      if (active) this.storeOperations.loadUniverseFromFile({ ...cloud.storeState, _universeSlug: slug });
+      await this.syncSecondaryStorage(this.getUniverse(slug), cloud.storeState, { source: SOURCE_OF_TRUTH.CLOUD, allowPermissionPrompt: false });
+      noteCloudSaved(slug);
+      return { ok: true, backup: backup.slug };
+    } catch (error) {
+      umWarn(`[UniverseBackend] Couldn't settle the cloud clash for ${slug}:`, error?.message || error);
+      markCloudConflict(slug);
+      return { ok: false, error: error?.message || String(error) };
+    } finally {
+      this._resolvingClash.delete(slug);
+    }
+  }
+
   async _loadCloudPrimary(universe, options = {}) {
     const { allowPermissionPrompt = true } = options;
     const slug = universe.slug;
-    const readDevice = async () => {
-      if (universe.localFile?.enabled) {
-        try {
-          const fromFile = await this.loadFromLocalFile(universe, { allowPermissionPrompt });
-          if (fromFile) return { state: fromFile, source: SOURCE_OF_TRUTH.LOCAL };
-        } catch (error) {
-          umWarn(`[UniverseBackend] Cloud-primary ${slug}: local file copy unreadable, trying browser storage:`, error?.message || error);
-        }
-      }
-      const fromBrowser = universe.browserStorage?.enabled ? await this.loadFromBrowserStorage(universe) : null;
-      return fromBrowser ? { state: fromBrowser, source: SOURCE_OF_TRUTH.BROWSER } : null;
-    };
+    const readDevice = () => this._readCloudPrimaryDevice(universe, { allowPermissionPrompt });
     // Another account's universe stays closed here: the list is on this device,
     // but the universe belongs to whoever saved it to their cloud.
     // Closed by signing out on purpose: it stays shut until its own account
@@ -4611,6 +4723,20 @@ class UniverseBackend {
       throw error;
     }
 
+    if (decision.clash) {
+      // The cloud is the source of truth: it wins, once this device's edits are kept as a backup.
+      try {
+        const backup = await this._keepClashBackup(universe, device.state);
+        await this._noteClashBackup(universe, backup, cloud.etag);
+        return this.syncAndReturn(this.getUniverse(slug) || universe, cloud.storeState, { source: SOURCE_OF_TRUTH.CLOUD, allowPermissionPrompt });
+      } catch (error) {
+        umWarn(`[UniverseBackend] Cloud-primary ${slug}: couldn't keep a backup of this device's copy:`, error?.message || error);
+        markCloudConflict(slug);
+        this.notifyStatus('warning', `Another device saved a newer copy of ${universe.name || slug} to Redstring Cloud, but this device's changes couldn't be kept as a backup. This device's copy is open and nothing uploads until you choose in the universe's Storage.`);
+        return device.state;
+      }
+    }
+
     if (decision.use === 'cloud') {
       await this.updateUniverse(slug, { cloud: { ...meta, etag: cloud.etag, dirty: false } }, { silent: true });
       // Writes this device's copies (local file, browser storage) from the cloud's.
@@ -4625,9 +4751,6 @@ class UniverseBackend {
       this.notifyStatus('warning', decision.offline === 'signed_out'
         ? 'Signed out of Redstring Cloud. Opened this device\'s copy; changes upload when you sign in.'
         : 'Couldn\'t reach Redstring Cloud. Opened this device\'s copy; changes upload when you\'re back online.');
-    } else if (decision.clash) {
-      markCloudConflict(slug);
-      this.notifyStatus('warning', 'The cloud copy changed on another device while this one had changes of its own. Choose which to keep in the universe\'s Storage.');
     } else if (decision.push) {
       // Edits from before this load that never reached the cloud.
       pushCloudNow(this, slug, device.state).catch(() => {});
@@ -4636,6 +4759,18 @@ class UniverseBackend {
   }
 
   async _loadUniverseDataInner(universe, options = {}, timing = createLoadTiming(universe?.slug || 'unknown')) {
+    // A clash backup closed when its account signed out stays shut until that account is back.
+    const backupOf = universe?.clashBackupOf || universe?.raw?.clashBackupOf || null;
+    if (backupOf?.closed) {
+      if (!backupOf.accountId || backupOf.accountId !== currentAccountId()) {
+        const error = new Error(`${universe.name || universe.slug} was closed when you signed out. Sign in to Redstring Cloud again to open it.`);
+        error.code = 'CLOUD_CLOSED_SIGNED_OUT';
+        throw error;
+      }
+      const { closed: _closed, ...open } = backupOf;
+      await this.updateUniverse(universe.slug, { clashBackupOf: open }, { silent: true });
+      universe = this.getUniverse(universe.slug) || universe;
+    }
     // Redstring Cloud as primary: this device's copy against the cloud's, two
     // ways only (cloudSlot.decideCloudLoad). Local file and Git are copies.
     if (universe?.sourceOfTruth === SOURCE_OF_TRUTH.CLOUD) {
