@@ -169,6 +169,38 @@ describe('signing out on purpose', () => {
     expect(putCount).toBe(0);
   });
 
+  // A clash left a backup of Ada's Journal; Bob has one of his own.
+  const withBackups = () => {
+    const b = computer();
+    const backup = (slug, name, of, accountId) => [slug, { slug, name, sourceOfTruth: 'browser', localFile: { enabled: false }, gitRepo: { enabled: false }, browserStorage: { enabled: true }, raw: { clashBackupOf: { slug: of, at: '2026-12-30T01:00:00Z', accountId } } }];
+    for (const [slug, row] of [backup('journal-backup', 'Journal (backup, Dec 30)', 'journal', ADA), backup('bob-backup', 'Bob Map (backup, Dec 30)', 'bobs', BOB)]) b.rows.set(slug, row);
+    return b;
+  };
+
+  it("a clash backup of Ada's universe goes with them: listed as unsent, removed with them", async () => {
+    const b = withBackups();
+    const { universes, unsent } = await prepareSignOut(b);
+    expect(universes.map((u) => u.slug)).toEqual(['journal', 'recipes', 'journal-backup']);
+    expect(unsent.map((u) => u.slug)).toEqual(['journal-backup']);
+    await closeCloudUniversesForSignOut(b, { remove: true });
+    expect([...b.rows.keys()].sort()).toEqual(['bob-backup', 'bobs', 'notes']);
+  });
+
+  it('kept, a clash backup closes too, and opens again only for the same account', async () => {
+    const b = withBackups();
+    b.active = 'journal-backup';
+    const result = await closeCloudUniversesForSignOut(b, { remove: false });
+    expect(result.closed).toContain('journal-backup');
+    expect(b.active).toBe('notes');
+    useAccountStore.setState({ status: 'signed-out', me: null });
+    const closed = b.getUniverse('journal-backup');
+    expect(closed.clashBackupOf.closed).toBe(true);
+    await expect(b._loadUniverseDataInner(closed, { allowPermissionPrompt: false })).rejects.toMatchObject({ code: 'CLOUD_CLOSED_SIGNED_OUT' });
+    signIn(BOB);
+    await expect(b._loadUniverseDataInner(closed, { allowPermissionPrompt: false })).rejects.toMatchObject({ code: 'CLOUD_CLOSED_SIGNED_OUT' });
+    expect(b.getUniverse('bob-backup').raw.clashBackupOf.closed).toBeUndefined();
+  });
+
   it('the dialog: keep is one press; remove asks again and names what would be lost; closing it keeps you signed in', async () => {
     setAppDialogHostMounted(true);
     const answer = async (value) => {

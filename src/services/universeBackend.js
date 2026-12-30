@@ -23,7 +23,7 @@ import { slotsHaveEqualKnowledge } from './semanticHash.js';
 import { serializeRedstring, parseRedstringBytes, bytesToTextIfSmall, isBlankBytes } from '../formats/universeBytes.js';
 import { countUserPrototypes, isRecognizedShape, isEffectivelyEmpty } from '../formats/userDataCounts.js';
 import { checkDestinationBeforeEmptyWrite, isConfirmedNotFound } from './emptyWriteGuard.js';
-import { queueCloudPush, loadFromCloud, readCloudCopy, decideCloudLoad, markCloudConflict, markCloudOffline, pushCloudNow, cloudOwnership, noteCloudSaved } from './accounts/cloudSlot.js';
+import { queueCloudPush, loadFromCloud, readCloudCopy, decideCloudLoad, markCloudConflict, markCloudOffline, pushCloudNow, cloudOwnership, noteCloudSaved, currentAccountId } from './accounts/cloudSlot.js';
 import { noteMirrorEdit, clearMirrorEdit } from './gitMirror.js';
 import { decideSlotConflict } from './slotConflictDecision.js';
 import repoDiscoveryCache from './repoDiscoveryCache.js';
@@ -4598,7 +4598,8 @@ class UniverseBackend {
       localFile: { enabled: false },
       gitRepo: { enabled: false },
       browserStorage: { enabled: true },
-      clashBackupOf: { slug: universe.slug, at: when.toISOString() }
+      // Belongs to the same account as the universe: it closes or goes when that account signs out.
+      clashBackupOf: { slug: universe.slug, at: when.toISOString(), accountId: universe.cloud?.accountId || universe.raw?.cloud?.accountId || null }
     }));
     this.saveToStorage();
     try {
@@ -4757,6 +4758,18 @@ class UniverseBackend {
   }
 
   async _loadUniverseDataInner(universe, options = {}, timing = createLoadTiming(universe?.slug || 'unknown')) {
+    // A clash backup closed when its account signed out stays shut until that account is back.
+    const backupOf = universe?.clashBackupOf || universe?.raw?.clashBackupOf || null;
+    if (backupOf?.closed) {
+      if (!backupOf.accountId || backupOf.accountId !== currentAccountId()) {
+        const error = new Error(`${universe.name || universe.slug} was closed when you signed out. Sign in to Redstring Cloud again to open it.`);
+        error.code = 'CLOUD_CLOSED_SIGNED_OUT';
+        throw error;
+      }
+      const { closed: _closed, ...open } = backupOf;
+      await this.updateUniverse(universe.slug, { clashBackupOf: open }, { silent: true });
+      universe = this.getUniverse(universe.slug) || universe;
+    }
     // Redstring Cloud as primary: this device's copy against the cloud's, two
     // ways only (cloudSlot.decideCloudLoad). Local file and Git are copies.
     if (universe?.sourceOfTruth === SOURCE_OF_TRUTH.CLOUD) {

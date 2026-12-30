@@ -140,6 +140,7 @@ describe('loading a cloud-primary universe', () => {
     expect(names(state)).toEqual(['a', 'b', 'c']);
     const backup = [...rows.values()].find((r) => r.slug !== 'cp');
     expect(backup).toMatchObject({ sourceOfTruth: 'browser' });
+    expect(backup.raw.clashBackupOf).toMatchObject({ slug: 'cp', accountId: 'acct-ada' });
     expect(backup.name).toMatch(/^Cloud Primary \(backup, /);
     expect(backup.cloud).toBeUndefined();
     expect(backup.localFile?.enabled).toBe(false);
@@ -252,6 +253,20 @@ describe('loading a cloud-primary universe', () => {
     await vi.waitFor(() => expect(names(store.now())).toEqual(['a', 'b', 'c']));
     const backup = [...rows.values()].find((r) => r.slug !== 'cp');
     expect(names(await b.loadFromBrowserStorage(backup))).toEqual(['a', 'd']);
+  });
+
+  it("doesn't settle a clash by itself again within a minute of the last backup", async () => {
+    globalThis.fetch = vi.fn(async (url, init) => {
+      if (init?.method === 'PUT') return new Response(JSON.stringify({ error: 'changed_elsewhere' }), { status: 412, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ universes: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    const b = makeBackend(null);
+    rows.set('cp', universe({ etag: '"e1"', dirty: true, lastBackup: { slug: 'old', name: 'Old', at: new Date().toISOString() } }));
+    b.resolveCloudClash = vi.fn();
+    expect((await pushCloudNow(b, 'cp', { ...buildState(['a']), _universeSlug: 'cp' })).error).toBe('changed_elsewhere');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(b.resolveCloudClash).not.toHaveBeenCalled();
+    expect(cloudStatusFor('cp').status).toBe('conflict');
   });
 
   it('an upload sent against a version this device has moved past is not a new clash', async () => {

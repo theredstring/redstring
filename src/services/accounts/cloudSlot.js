@@ -41,6 +41,8 @@ import useAccountStore from './accountStore.js';
 import { uploadCloudCopy, downloadCloudCopy, listCloudUniverses, cloudSlugFor, AccountError, downloadCloudSnapshot } from './accountsClient.js';
 
 export const CLOUD_PUSH_DELAY_MS = 4000;
+/** A clash found while uploading settles itself at most this often; past that, by hand. */
+export const CLASH_BACKUP_GAP_MS = 60 * 1000;
 
 /**
  * Live status per universe slug: { status: 'idle'|'saving'|'saved'|'conflict'|'error'|'offline'|'signed-out',
@@ -250,7 +252,11 @@ async function pushOnce(backend, slug, state, { replace = false } = {}) {
       }
       setStatus(slug, status, code);
       // Cloud is the source of truth: its copy wins, with this device's edits kept as a backup universe.
-      if (isCloudPrimary(backend.getUniverse?.(slug)) && typeof backend.resolveCloudClash === 'function') {
+      // Not again within a minute of the last backup: a server that keeps refusing
+      // shouldn't fill this device with backups. The slot offers it by hand then.
+      const lastBackupAt = Date.parse(now?.lastBackup?.at || '') || 0;
+      const recent = Date.now() - lastBackupAt < CLASH_BACKUP_GAP_MS;
+      if (!recent && isCloudPrimary(backend.getUniverse?.(slug)) && typeof backend.resolveCloudClash === 'function') {
         Promise.resolve().then(() => backend.resolveCloudClash(slug)).catch(() => {});
       }
       return { ok: false, error: code };
@@ -547,8 +553,20 @@ export function ownCloudUniverses(backend, accountId = currentAccountId()) {
   return (backend.getAllUniverses?.() || []).filter((u) => isCloudPrimary(u) && cloudOf(u)?.accountId === accountId);
 }
 
+/** Which universe and account a clash backup came from, or null. */
+export const clashBackupOf = (universe) => universe?.clashBackupOf || universe?.raw?.clashBackupOf || null;
+
+/**
+ * Backups a clash left of this account's cloud universes. They live only on
+ * this device, and go with the account's universes when it signs out.
+ */
+export function ownClashBackups(backend, accountId = currentAccountId()) {
+  if (!accountId) return [];
+  return (backend.getAllUniverses?.() || []).filter((u) => clashBackupOf(u)?.accountId === accountId);
+}
+
 /** A universe closed by signing out: it opens again once its account signs back in. */
-export const isClosedBySignOut = (universe) => !!cloudOf(universe)?.closed;
+export const isClosedBySignOut = (universe) => !!cloudOf(universe)?.closed || !!clashBackupOf(universe)?.closed;
 
 /**
  * Before a deliberate sign-out: send what's waiting, then say which of this
@@ -557,7 +575,8 @@ export const isClosedBySignOut = (universe) => !!cloudOf(universe)?.closed;
  */
 export async function prepareSignOut(backend) {
   const before = ownCloudUniverses(backend);
-  if (!before.length) return { universes: [], unsent: [] };
+  const backups = ownClashBackups(backend);
+  if (!before.length && !backups.length) return { universes: [], unsent: [] };
   // The open universe's newest edits may not be saved yet: save them here first, so they're sent too.
   const active = backend.getActiveUniverse?.();
   if (active && before.some((u) => u.slug === active.slug) && typeof backend.forceSave === 'function') {
@@ -567,7 +586,8 @@ export async function prepareSignOut(backend) {
   await Promise.all([...inflight.values()].map((p) => p.catch(() => {})));
   const mine = ownCloudUniverses(backend);
   const pick = (u) => ({ slug: u.slug, name: u.name || u.slug });
-  return { universes: mine.map(pick), unsent: mine.filter((u) => cloudOf(u)?.dirty).map(pick) };
+  // A clash backup never reached the cloud: removing it here loses it.
+  return { universes: [...mine, ...backups].map(pick), unsent: [...mine.filter((u) => cloudOf(u)?.dirty), ...backups].map(pick) };
 }
 
 /**
@@ -589,15 +609,19 @@ export async function closeCloudUniversesForSignOut(backend, { remove = false } 
     const queued = pending.get(u.slug);
     if (queued) { clearTimeout(queued.timer); pending.delete(u.slug); }
   }
+  const backups = ownClashBackups(backend, me);
   if (remove) {
-    for (const u of mine) await backend.deleteUniverse(u.slug);
-    return { removed: mine.map((u) => u.slug), closed: [] };
+    for (const u of [...mine, ...backups]) await backend.deleteUniverse(u.slug);
+    return { removed: [...mine, ...backups].map((u) => u.slug), closed: [] };
   }
   for (const u of mine) {
     await backend.updateUniverse(u.slug, { cloud: { ...cloudOf(u), closed: true } }, { silent: true });
     setStatus(u.slug, 'closed', null);
   }
-  const closedSlugs = new Set(mine.map((u) => u.slug));
+  for (const u of backups) {
+    await backend.updateUniverse(u.slug, { clashBackupOf: { ...clashBackupOf(u), closed: true } }, { silent: true });
+  }
+  const closedSlugs = new Set([...mine, ...backups].map((u) => u.slug));
   const active = backend.getActiveUniverse?.();
   if (active && closedSlugs.has(active.slug)) {
     const next = (backend.getAllUniverses?.() || []).find((u) => !closedSlugs.has(u.slug) && !isClosedBySignOut(u) && cloudOwnership(u) !== 'other');
