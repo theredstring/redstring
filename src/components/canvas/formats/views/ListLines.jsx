@@ -11,6 +11,10 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { showNotice } from '../../../shared/appDialogs.js';
+import { useTheme } from '../../../../hooks/useTheme.js';
+import { getTextColor } from '../../../../utils/colorUtils.js';
+import { isValidColor } from '../../../../ai/palettes.js';
+import { NODE_DEFAULT_COLOR } from '../../../../constants.js';
 import {
   addListLine, renameListLine, removeListLine, reorderListLine, moveListLine,
   indentTarget, outdentTarget, parentRowOf, draftIndex, nudgeDraft,
@@ -24,22 +28,28 @@ const MOVE_REFUSED = {
   group: 'It stands for a Thing-group in this web, so it stays where it is.',
 };
 
-function Bullet({ size, color, hasWeb }) {
+/**
+ * One line, drawn as a bar shaped like a small node: the Thing's color, a
+ * node's rounding for its height, its name in the color that reads on it.
+ * Every edge is drawn inside the bar (inset), so nothing of it is clipped.
+ */
+function Bar({ layout, fill, ink, quiet = false, children }) {
+  const edge = Math.max(1.5, layout.bodyPx * 0.08);
   return (
-    <span
-      aria-hidden="true"
+    <div
+      className={`node-view-bar${quiet ? ' node-view-bar-quiet' : ''}`}
       style={{
-        flex: 'none',
-        width: size,
-        height: size,
-        marginRight: size * 0.9,
-        borderRadius: '50%',
-        boxSizing: 'border-box',
-        background: hasWeb ? 'transparent' : (color || 'currentColor'),
-        border: hasWeb ? `${Math.max(1.5, size * 0.22)}px solid ${color || 'currentColor'}` : 'none',
-        boxShadow: color ? '0 0 0 1px rgba(255,255,255,0.35)' : 'none',
+        height: layout.barH,
+        borderRadius: layout.barRadius,
+        padding: `0 ${layout.barPad}px`,
+        background: quiet ? 'transparent' : fill,
+        color: quiet ? undefined : ink,
+        '--bar-edge': `${edge}px`,
+        '--bar-focus': `${Math.max(2.5, layout.bodyPx * 0.15)}px`,
       }}
-    />
+    >
+      {children}
+    </div>
   );
 }
 
@@ -88,6 +98,7 @@ export default function ListLines({
   listPrototypeId, rows, truncated, x, y, width, layout, color, editable,
 }) {
   const containerRef = useRef(null);
+  const theme = useTheme();
   // The line being written: { parentPrototypeId, afterInstanceId, depth }. With
   // none, the last line is the one that adds to the end.
   const [draft, setDraft] = useState(null);
@@ -175,39 +186,46 @@ export default function ListLines({
     }
   };
 
-  const indentPx = layout.bodyPx * 1.25;
-  const bullet = layout.bodyPx * 0.42;
-  const rowStyle = (depth) => ({ height: layout.rowLH, paddingLeft: depth * indentPx });
+  const rowStyle = (depth) => ({
+    height: layout.rowLH,
+    paddingLeft: depth * layout.indent,
+    paddingTop: layout.barGap / 2,
+    paddingBottom: layout.barGap / 2,
+  });
+  const fillOf = (c) => (isValidColor(c) ? c : NODE_DEFAULT_COLOR);
   const lines = [];
   const current = activeDraft || endDraft;
   const at = draftIndex(rows, current, listPrototypeId);
 
   const draftLine = (
     <div key="draft" className="node-view-row" style={rowStyle(current.depth)}>
-      <Bullet size={bullet} color={null} hasWeb />
-      {editable ? (
-        <DraftInput
-          key={`${current.parentPrototypeId}|${current.afterInstanceId}|${current.depth}`}
-          index={at}
-          onKey={onDraftKey(current)}
-          autoFocus={!!activeDraft}
-          placeholder={rows.length ? 'Add a line' : 'Write its first part'}
-        />
-      ) : (
-        <span className="node-view-row-text node-view-add">{rows.length ? '+ Add a line' : '+ Write what it is made of'}</span>
-      )}
+      <Bar layout={layout} quiet>
+        {editable ? (
+          <DraftInput
+            key={`${current.parentPrototypeId}|${current.afterInstanceId}|${current.depth}`}
+            index={at}
+            onKey={onDraftKey(current)}
+            autoFocus={!!activeDraft}
+            placeholder={rows.length ? 'Add a line' : 'Write its first part'}
+          />
+        ) : (
+          <span className="node-view-row-text node-view-add">{rows.length ? '+ Add a line' : '+ Write what it is made of'}</span>
+        )}
+      </Bar>
     </div>
   );
 
   rows.forEach((row, i) => {
     if (i === at) lines.push(draftLine);
     const index = i < at ? i : i + 1;
+    const fill = fillOf(row.color);
     lines.push(
       <div key={row.key} className="node-view-row" style={rowStyle(row.depth)}>
-        <Bullet size={bullet} color={row.color} hasWeb={row.hasWeb} />
-        {editable
-          ? <RowInput row={row} index={index} onKey={onRowKey} />
-          : <span className="node-view-row-text">{row.name}</span>}
+        <Bar layout={layout} fill={fill} ink={getTextColor(fill, theme.darkMode)}>
+          {editable
+            ? <RowInput row={row} index={index} onKey={onRowKey} />
+            : <span className="node-view-row-text">{row.name}</span>}
+        </Bar>
       </div>,
     );
   });
@@ -233,8 +251,9 @@ export default function ListLines({
         className="node-view-list"
         style={{
           fontSize: layout.bodyPx,
-          lineHeight: `${layout.rowLH}px`,
+          lineHeight: `${layout.barH}px`,
           color,
+          '--list-ink': color,
           userSelect: editable ? 'text' : 'none',
           pointerEvents: editable ? 'auto' : 'none',
         }}
