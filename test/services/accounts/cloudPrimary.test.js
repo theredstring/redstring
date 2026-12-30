@@ -111,15 +111,178 @@ describe('loading a cloud-primary universe', () => {
     expect(b.loadFromGit).not.toHaveBeenCalled();
   });
 
-  it("keeps this device's copy and flags a clash when both changed; nothing is uploaded", async () => {
+  // Backups land in a pretend browser storage, keyed like the real one.
+  const withBrowserStore = (b, deviceState, { failWrites = false, readBackWrong = false } = {}) => {
+    const saved = new Map();
+    b.universes = rows;
+    b.saveToStorage = vi.fn();
+    b.saveToBrowserStorage = vi.fn(async (u, data) => {
+      if (failWrites) throw new Error('QuotaExceededError');
+      saved.set(u.browserStorage.key, data);
+    });
+    b.loadFromBrowserStorage = vi.fn(async (u) => {
+      if (u.slug === 'cp') return deviceState;
+      const data = saved.get(u.browserStorage.key);
+      if (!data) return null;
+      return readBackWrong ? buildState([]) : importFromRedstring(data).storeState;
+    });
+    return saved;
+  };
+
+  it("on a clash the cloud copy wins, and this device's edits become a backup universe first", async () => {
     cloudAnswers(buildState(['a', 'b', 'c']), '"e2"');
-    const b = makeBackend(buildState(['a', 'd']));
+    const device = buildState(['a', 'd']);
+    const b = makeBackend(device);
+    withBrowserStore(b, device);
+    const u = universe({ etag: '"e1"', dirty: true });
+    rows.set('cp', u);
+    const state = await b._loadUniverseDataInner(u, { allowPermissionPrompt: false });
+    expect(names(state)).toEqual(['a', 'b', 'c']);
+    const backup = [...rows.values()].find((r) => r.slug !== 'cp');
+    expect(backup).toMatchObject({ sourceOfTruth: 'browser' });
+    expect(backup.name).toMatch(/^Cloud Primary \(backup, /);
+    expect(backup.cloud).toBeUndefined();
+    expect(backup.localFile?.enabled).toBe(false);
+    expect(names(await b.loadFromBrowserStorage(backup))).toEqual(['a', 'd']);
+    expect(rows.get('cp').cloud).toMatchObject({ etag: '"e2"', dirty: false, lastBackup: { slug: backup.slug, name: backup.name } });
+    // The backup was written before anything here was replaced, and nothing went up.
+    expect(b.saveToBrowserStorage.mock.invocationCallOrder[0]).toBeLessThan(b.syncAndReturn.mock.invocationCallOrder[0]);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+    expect(b.notifyStatus).toHaveBeenCalledWith('info', expect.stringContaining(backup.name));
+  });
+
+  it("keeps this device's copy, uploads nothing and flags the clash when the backup can't be written", async () => {
+    cloudAnswers(buildState(['a', 'b', 'c']), '"e2"');
+    const device = buildState(['a', 'd']);
+    const b = makeBackend(device);
+    withBrowserStore(b, device, { failWrites: true });
     const u = universe({ etag: '"e1"', dirty: true });
     rows.set('cp', u);
     const state = await b._loadUniverseDataInner(u, { allowPermissionPrompt: false });
     expect(names(state)).toEqual(['a', 'd']);
     expect(cloudStatusFor('cp').status).toBe('conflict');
+    expect([...rows.keys()]).toEqual(['cp']);
+    expect(b.syncAndReturn).not.toHaveBeenCalled();
     expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+  });
+
+  it("doesn't trust a backup that reads back different, and leaves no half backup behind", async () => {
+    cloudAnswers(buildState(['a', 'b', 'c']), '"e2"');
+    const device = buildState(['a', 'd']);
+    const b = makeBackend(device);
+    withBrowserStore(b, device, { readBackWrong: true });
+    const u = universe({ etag: '"e1"', dirty: true });
+    rows.set('cp', u);
+    const state = await b._loadUniverseDataInner(u, { allowPermissionPrompt: false });
+    expect(names(state)).toEqual(['a', 'd']);
+    expect([...rows.keys()]).toEqual(['cp']);
+    expect(cloudStatusFor('cp').status).toBe('conflict');
+  });
+
+  const workingOn = (b, first) => {
+    let current = first;
+    b.activeUniverseSlug = 'cp';
+    b.syncSecondaryStorage = vi.fn(async () => {});
+    b.storeOperations = {
+      getState: vi.fn(() => current),
+      loadUniverseFromFile: vi.fn((next) => { current = next; })
+    };
+    return { edit: (next) => { current = next; }, now: () => current };
+  };
+
+  it('a clash found while working: the edits here become a backup, then the cloud copy comes in', async () => {
+    cloudAnswers(buildState(['a', 'b', 'c']), '"e2"');
+    const b = makeBackend(null);
+    withBrowserStore(b, null);
+    rows.set('cp', universe({ etag: '"e1"', dirty: true }));
+    const store = workingOn(b, { ...buildState(['a', 'd']), _universeSlug: 'cp' });
+    const result = await b.resolveCloudClash('cp');
+    expect(result.ok).toBe(true);
+    expect(names(store.now())).toEqual(['a', 'b', 'c']);
+    expect(store.now()._universeSlug).toBe('cp');
+    expect(names(await b.loadFromBrowserStorage(b.getUniverse(result.backup)))).toEqual(['a', 'd']);
+    expect(rows.get('cp').cloud).toMatchObject({ etag: '"e2"', dirty: false });
+    expect(cloudStatusFor('cp').status).toBe('saved');
+  });
+
+  it('edits made while the backup is written go into the backup too', async () => {
+    cloudAnswers(buildState(['a', 'b', 'c']), '"e2"');
+    const b = makeBackend(null);
+    const saved = withBrowserStore(b, null);
+    rows.set('cp', universe({ etag: '"e1"', dirty: true }));
+    const store = workingOn(b, { ...buildState(['a', 'd']), _universeSlug: 'cp' });
+    const write = b.saveToBrowserStorage;
+    let once = false;
+    b.saveToBrowserStorage = vi.fn(async (u, data) => {
+      await write(u, data);
+      if (!once) { once = true; store.edit({ ...buildState(['a', 'd', 'b']), _universeSlug: 'cp' }); }
+    });
+    const result = await b.resolveCloudClash('cp');
+    expect(result.ok).toBe(true);
+    expect(saved.size).toBe(1);
+    expect(names(await b.loadFromBrowserStorage(b.getUniverse(result.backup)))).toEqual(['a', 'b', 'd']);
+  });
+
+  it("does nothing to another account's universe, or to one whose primary isn't the cloud", async () => {
+    cloudAnswers(buildState(['a', 'b', 'c']), '"e2"');
+    const b = makeBackend(null);
+    withBrowserStore(b, null);
+    workingOn(b, { ...buildState(['a', 'd']), _universeSlug: 'cp' });
+    rows.set('cp', universe({ etag: '"e1"', accountId: 'acct-bob' }));
+    expect((await b.resolveCloudClash('cp')).ok).toBe(false);
+    rows.set('cp', { ...universe({ etag: '"e1"' }), sourceOfTruth: 'local' });
+    expect((await b.resolveCloudClash('cp')).ok).toBe(false);
+    expect([...rows.keys()]).toEqual(['cp']);
+    expect(b.storeOperations.loadUniverseFromFile).not.toHaveBeenCalled();
+  });
+
+  it('an upload refused because another device saved first settles the clash the same way', async () => {
+    const cloudState = buildState(['a', 'b', 'c']);
+    globalThis.fetch = vi.fn(async (url, init) => {
+      if (init?.method === 'PUT') return new Response(JSON.stringify({ error: 'changed_elsewhere' }), { status: 412, headers: { 'Content-Type': 'application/json' } });
+      if (String(url).includes('/v1/universes/')) return new Response(serializeRedstring(exportToRedstring(cloudState)), { status: 200, headers: { ETag: '"e2"' } });
+      return new Response(JSON.stringify({ universes: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    const b = makeBackend(null);
+    withBrowserStore(b, null);
+    rows.set('cp', universe({ etag: '"e1"', dirty: true }));
+    const edited = { ...buildState(['a', 'd']), _universeSlug: 'cp' };
+    const store = workingOn(b, edited);
+    expect((await pushCloudNow(b, 'cp', edited)).error).toBe('changed_elsewhere');
+    await vi.waitFor(() => expect(names(store.now())).toEqual(['a', 'b', 'c']));
+    const backup = [...rows.values()].find((r) => r.slug !== 'cp');
+    expect(names(await b.loadFromBrowserStorage(backup))).toEqual(['a', 'd']);
+  });
+
+  it('an upload sent against a version this device has moved past is not a new clash', async () => {
+    const b = makeBackend(null);
+    withBrowserStore(b, null);
+    rows.set('cp', universe({ etag: '"e1"', dirty: true }));
+    globalThis.fetch = vi.fn(async (url, init) => {
+      if (init?.method === 'PUT') {
+        // Meanwhile a settled clash moved this device to the cloud's version.
+        rows.set('cp', universe({ etag: '"e2"', dirty: false }));
+        return new Response(JSON.stringify({ error: 'changed_elsewhere' }), { status: 412, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ universes: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    b.resolveCloudClash = vi.fn();
+    expect((await pushCloudNow(b, 'cp', { ...buildState(['a']), _universeSlug: 'cp' })).skipped).toBe('superseded');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(b.resolveCloudClash).not.toHaveBeenCalled();
+    expect(cloudStatusFor('cp').status).not.toBe('conflict');
+  });
+
+  it('an empty cloud copy still wins only with the backup kept', async () => {
+    cloudAnswers(buildState([]), '"e2"');
+    const device = buildState(['a', 'd']);
+    const b = makeBackend(device);
+    withBrowserStore(b, device);
+    const u = universe({ etag: '"e1"', dirty: false });
+    rows.set('cp', u);
+    await b._loadUniverseDataInner(u, { allowPermissionPrompt: false });
+    const backup = [...rows.values()].find((r) => r.slug !== 'cp');
+    expect(names(await b.loadFromBrowserStorage(backup))).toEqual(['a', 'd']);
   });
 
   it('opens offline from this device when the cloud is out of reach', async () => {

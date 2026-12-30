@@ -241,6 +241,20 @@ async function pushOnce(backend, slug, state, { replace = false } = {}) {
     return { ok: true };
   } catch (error) {
     const [status, code] = statusForError(error);
+    if (status === 'conflict' && !replace) {
+      const now = cloudOf(backend.getUniverse?.(slug));
+      // Sent against a version this device has since moved past (a clash already settled): not a new clash.
+      if ((now?.etag || null) !== (cloud.etag || null)) {
+        setStatus(slug, 'idle');
+        return { ok: false, skipped: 'superseded' };
+      }
+      setStatus(slug, status, code);
+      // Cloud is the source of truth: its copy wins, with this device's edits kept as a backup universe.
+      if (isCloudPrimary(backend.getUniverse?.(slug)) && typeof backend.resolveCloudClash === 'function') {
+        Promise.resolve().then(() => backend.resolveCloudClash(slug)).catch(() => {});
+      }
+      return { ok: false, error: code };
+    }
     setStatus(slug, status, code);
     return { ok: false, error: code };
   }
@@ -331,6 +345,7 @@ export async function detachCloud(backend, slug) {
 export const noteCloudPrimary = (slug, primary) => setStatus(slug, cloudStatusFor(slug).status || 'idle', cloudStatusFor(slug).error || null, { primary });
 
 export const markCloudConflict = (slug) => setStatus(slug, 'conflict', 'changed_elsewhere');
+export const noteCloudSaved = (slug) => setStatus(slug, 'saved', null);
 export const markCloudOffline = (slug, code = 'network_error') => setStatus(slug, code === 'signed_out' ? 'signed-out' : 'offline', code);
 
 /**
@@ -599,7 +614,7 @@ export function describeCloudStatus({ status, error } = {}) {
     case 'saved': return 'Saved to the cloud';
     case 'offline': return "Couldn't reach Redstring Cloud. It will try again on the next save.";
     case 'signed-out': return 'Sign in to Redstring Cloud to keep saving here.';
-    case 'conflict': return 'The cloud copy changed on another device. Choose which to keep.';
+    case 'conflict': return 'The cloud copy changed on another device.';
     case 'locked': return 'Read-only in the cloud since your plan changed. Pick it to keep in Settings › Account, or save it to a file on this device.';
     case 'closed': return 'Closed when you signed out. Sign in again to open it.';
     case 'other-account': return 'Saved in another Redstring account. Sign in as that account to save or open it here.';
