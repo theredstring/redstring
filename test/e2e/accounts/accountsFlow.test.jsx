@@ -131,7 +131,8 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     await accounts.deleteAccount();
   });
 
-  it("one computer, two accounts: Ada's cloud universe never reaches Bob's cloud", async () => {
+  // Cy, not Ada: the other end-to-end file runs at the same time as Ada, and deleting an account there would sign this one out.
+  it("one computer, two accounts: Cy's cloud universe never reaches Bob's cloud", async () => {
     const state = (n) => ({
       graphs: new Map([['g1', { id: 'g1', name: 'Main', instances: new Map(), edgeIds: [] }]]),
       nodePrototypes: new Map(Array.from({ length: n }, (_, i) => [`t${i}`, { id: `t${i}`, name: `Thing ${i}` }])),
@@ -142,9 +143,9 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
 
     await signInAs('google', 'as-bob');
     await accounts.deleteAccount();
-    await signInAs('google', 'as-ada');
+    await signInAs('google', 'as-cy');
     await accounts.deleteAccount();
-    await signInAs('google', 'as-ada');
+    await signInAs('google', 'as-cy');
     cloudSlot.__resetCloudSlotForTests({ delay: 10 });
     expect((await cloudSlot.attachCloud(laptop, 'u1', state(3))).ok).toBe(true);
     const adaId = useAccountStore.getState().me.user.id;
@@ -170,7 +171,7 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
 
     // Back as Ada, her saves carry on to her own copy.
     await accounts.signOut();
-    await signInAs('google', 'as-ada');
+    await signInAs('google', 'as-cy');
     expect((await cloudSlot.pushCloudNow(laptop, 'u1', state(4))).ok).toBe(true);
     expect((await accounts.listCloudUniverses()).map((u) => u.slug)).toEqual(['laptop-journal']);
 
@@ -180,9 +181,9 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
   });
 
   it('two devices with Cloud as primary: the newer cloud copy opens, and edits on both clash', async () => {
-    await signInAs('google', 'as-ada');
+    await signInAs('google', 'as-cy');
     await accounts.deleteAccount();
-    await signInAs('google', 'as-ada');
+    await signInAs('google', 'as-cy');
     cloudSlot.__resetCloudSlotForTests({ delay: 10 });
     const state = (n) => ({
       graphs: new Map([['g1', { id: 'g1', name: 'Main', instances: new Map(), edgeIds: [] }]]),
@@ -223,9 +224,9 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
   it('keeps earlier versions in the cloud: list them, restore one, open one as a copy', async () => {
     const clock = (body) => fetch(`${SERVER}/__fake/clock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     try {
-      await signInAs('google', 'as-ada');
+      await signInAs('google', 'as-cy');
       await accounts.deleteAccount();
-      await signInAs('google', 'as-ada');
+      await signInAs('google', 'as-cy');
       cloudSlot.__resetCloudSlotForTests({ delay: 10 });
       const state = (n) => ({
         graphs: new Map([['g1', { id: 'g1', name: 'Main', instances: new Map(), edgeIds: [] }]]),
