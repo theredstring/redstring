@@ -8,7 +8,8 @@
  * src/services/accounts/cloudSlot.js for what it writes and when.
  */
 import React, { useState } from 'react';
-import { Cloud, X, Upload, Download, LogIn } from 'lucide-react';
+import { Cloud, X, Upload, Download, LogIn, History } from 'lucide-react';
+import CloudHistory from './CloudHistory.jsx';
 import PanelIconButton from '../shared/PanelIconButton.jsx';
 import { slotLayout } from './shared/slotLayout.js';
 import useAccountStore from '../../services/accounts/accountStore.js';
@@ -36,6 +37,7 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
   useAccountStore((s) => s.me?.user?.id || null);
   const live = useCloudSlotStore((s) => s.bySlug[universe.slug]);
   const [busy, setBusy] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const cloud = universe.raw?.cloud || universe.cloud || null;
   const enabled = typeof live?.enabled === 'boolean' ? live.enabled : !!cloud?.enabled;
   const signedIn = accountStatus === 'signed-in';
@@ -163,6 +165,14 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
             onClick={() => run(() => pushCloudNow(universeBackend, universe.slug, state()))}
           />
           <PanelIconButton
+            icon={History}
+            size={layout.buttonSize}
+            style={layout.buttonStyle}
+            title={showHistory ? 'Hide earlier versions' : 'Earlier versions'}
+            disabled={!mine || closedHere}
+            onClick={() => setShowHistory((v) => !v)}
+          />
+          <PanelIconButton
             icon={X}
             size={layout.buttonSize}
             style={layout.buttonStyle}
@@ -188,6 +198,15 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
             </span>
           )}
         </div>
+      )}
+      {enabled && mine && !closedHere && showHistory && cloud?.slug && (
+        <CloudHistory
+          backend={universeBackend}
+          universe={universe}
+          cloudSlug={cloud.slug}
+          theme={theme}
+          onError={(error) => showNotice({ title: "Couldn't reach the earlier versions", message: ERROR_WORDS[error?.code] || error?.message || 'Try again in a moment.', variant: 'error' })}
+        />
       )}
       {status === 'conflict' && mine && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

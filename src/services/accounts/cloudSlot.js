@@ -38,7 +38,7 @@ import { exportToRedstring, importFromRedstring } from '../../formats/redstringF
 import { serializeRedstring, parseRedstringBytes } from '../../formats/universeBytes.js';
 import { countUserPrototypes } from '../../formats/userDataCounts.js';
 import useAccountStore from './accountStore.js';
-import { uploadCloudCopy, downloadCloudCopy, listCloudUniverses, cloudSlugFor, AccountError } from './accountsClient.js';
+import { uploadCloudCopy, downloadCloudCopy, listCloudUniverses, cloudSlugFor, AccountError, downloadCloudSnapshot } from './accountsClient.js';
 
 export const CLOUD_PUSH_DELAY_MS = 4000;
 
@@ -166,6 +166,7 @@ const statusForError = (error) => {
   if (code === 'network_error') return ['offline', code];
   if (code === 'signed_out') return ['signed-out', code];
   if (code === 'other_account') return ['other-account', code];
+  if (code === 'universe_locked') return ['locked', code];
   if (code === 'owner_unknown') return ['owner-unknown', code];
   return ['error', code];
 };
@@ -439,6 +440,78 @@ export async function openCloudUniverse(backend, cloudSlug, name, { asCopy = fal
 }
 
 // ---------------------------------------------------------------------------
+// Version history
+// ---------------------------------------------------------------------------
+
+async function snapshotState(cloudSlug, snapshotId) {
+  const { bytes } = await downloadCloudSnapshot(cloudSlug, snapshotId);
+  const { storeState } = importFromRedstring(await parseRedstringBytes(bytes));
+  if (!storeState) throw new AccountError('unreadable', 0);
+  return storeState;
+}
+
+/**
+ * Bring a past version back as the universe's current one. It's saved like
+ * any edit: on this device first, then uploaded with the version check, so a
+ * copy changed on another device since stops it as a clash. The version it
+ * replaces stays in the history. Only for the open universe of the account
+ * that owns it.
+ */
+export async function restoreSnapshot(backend, slug, snapshotId) {
+  const universe = backend.getUniverse?.(slug);
+  const cloud = cloudOf(universe);
+  if (!cloud?.slug || cloudOwnership(universe) !== 'mine') throw new AccountError('other_account', 403);
+  if (backend.activeUniverseSlug !== slug || !backend.storeOperations?.loadUniverseFromFile) throw new AccountError('not_active', 0);
+  const state = await snapshotState(cloud.slug, snapshotId);
+  if (countUserPrototypes(state) === 0 && (cloud.lastSavedUserNodes || 0) > 0) throw new AccountError('empty_refused', 0);
+  backend.storeOperations.loadUniverseFromFile({ ...state, _universeSlug: slug });
+  await backend.forceSave(slug, null, { skipGit: false });
+  return { ok: true };
+}
+
+/** Open a past version beside the universe, as a copy on this device that saves nowhere in the cloud. */
+export async function openSnapshotAsCopy(backend, slug, snapshotId, name) {
+  const universe = backend.getUniverse?.(slug);
+  const cloud = cloudOf(universe);
+  if (!cloud?.slug || cloudOwnership(universe) !== 'mine') throw new AccountError('other_account', 403);
+  const state = await snapshotState(cloud.slug, snapshotId);
+  const created = await backend.createUniverse(name || `${universe.name || slug} (earlier version)`, {
+    enableGit: false, enableLocal: false, sourceOfTruth: 'browser', loadsOwnState: true
+  });
+  if (!created?.slug) throw new AccountError('no_universe', 0);
+  backend.storeOperations?.loadUniverseFromFile?.({ ...state, _universeSlug: created.slug });
+  try { await backend.forceSave(created.slug, null, { skipGit: true }); } catch { /* autosave retries */ }
+  return { slug: created.slug };
+}
+
+// ---------------------------------------------------------------------------
+// Over the plan's universe count after a downgrade
+// ---------------------------------------------------------------------------
+
+/**
+ * Save a cloud universe to a new file on this device, which becomes its
+ * primary; it stops saving to the cloud. The universe opens first if it
+ * isn't open (from this device's copy, or downloaded). The cloud copy stays
+ * until the lock runs out.
+ */
+export async function saveCloudUniverseToNewFile(backend, cloudSlug, name) {
+  const me = currentAccountId();
+  let universe = (backend.getAllUniverses?.() || []).find((u) => cloudOf(u)?.slug === cloudSlug && cloudOf(u)?.accountId === me);
+  if (!universe) {
+    const opened = await openCloudUniverse(backend, cloudSlug, name || cloudSlug);
+    universe = backend.getUniverse?.(opened.slug);
+  } else if (backend.activeUniverseSlug !== universe.slug) {
+    await backend.switchActiveUniverse(universe.slug);
+  }
+  const slug = universe.slug;
+  await backend.setupLocalFileHandle(slug, { mode: 'saveAs', suggestedName: `${universe.name || cloudSlug}.redstring` });
+  // With the file linked, turning the slot off moves the primary to it.
+  await detachCloud(backend, slug);
+  await backend.forceSave(slug, null, { skipGit: true });
+  return { slug };
+}
+
+// ---------------------------------------------------------------------------
 // Signing out on purpose
 // ---------------------------------------------------------------------------
 
@@ -514,6 +587,7 @@ export function describeCloudStatus({ status, error } = {}) {
     case 'offline': return "Couldn't reach Redstring Cloud. It will try again on the next save.";
     case 'signed-out': return 'Sign in to Redstring Cloud to keep saving here.';
     case 'conflict': return 'The cloud copy changed on another device. Choose which to keep.';
+    case 'locked': return 'Read-only in the cloud since your plan changed. Pick it to keep in Settings › Account, or save it to a file on this device.';
     case 'closed': return 'Closed when you signed out. Sign in again to open it.';
     case 'other-account': return 'Saved in another Redstring account. Sign in as that account to save or open it here.';
     case 'owner-unknown': return 'Linked before Redstring recorded whose cloud it is. Saving is paused until the account that saved it signs in, or turn it off and save it here again.';

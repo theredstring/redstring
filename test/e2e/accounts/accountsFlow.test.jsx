@@ -220,6 +220,107 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     await accounts.deleteAccount();
   });
 
+  it('keeps earlier versions in the cloud: list them, restore one, open one as a copy', async () => {
+    const clock = (body) => fetch(`${SERVER}/__fake/clock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    try {
+      await signInAs('google', 'as-ada');
+      await accounts.deleteAccount();
+      await signInAs('google', 'as-ada');
+      cloudSlot.__resetCloudSlotForTests({ delay: 10 });
+      const state = (n) => ({
+        graphs: new Map([['g1', { id: 'g1', name: 'Main', instances: new Map(), edgeIds: [] }]]),
+        nodePrototypes: new Map(Array.from({ length: n }, (_, i) => [`t${i}`, { id: `t${i}`, name: `Thing ${i}` }])),
+        edges: new Map()
+      });
+      const rows = new Map([['u1', { slug: 'u1', name: 'History Map', sourceOfTruth: 'cloud' }]]);
+      let loaded = null;
+      const b = {
+        activeUniverseSlug: 'u1',
+        getUniverse: (sl) => rows.get(sl),
+        getAllUniverses: () => [...rows.values()],
+        updateUniverse: async (sl, u) => { rows.set(sl, { ...(rows.get(sl) || {}), ...u }); },
+        storeOperations: { loadUniverseFromFile: (st) => { loaded = st; } },
+        forceSave: async (sl) => cloudSlot.pushCloudNow(b, sl, loaded),
+        createUniverse: async (name) => { rows.set('copy', { slug: 'copy', name }); return { slug: 'copy' }; }
+      };
+      expect((await cloudSlot.attachCloud(b, 'u1', state(2))).ok).toBe(true);
+      await clock({ advance_ms: 11 * 60 * 1000 });
+      expect((await cloudSlot.pushCloudNow(b, 'u1', state(5))).ok).toBe(true);
+      await clock({ advance_ms: 11 * 60 * 1000 });
+      expect((await cloudSlot.pushCloudNow(b, 'u1', state(7))).ok).toBe(true);
+
+      const history = await accounts.listCloudSnapshots('history-map');
+      expect(history.length).toBe(2);
+      const [newest, oldest] = history;
+      expect(newest.saved_at).toBeGreaterThan(oldest.saved_at);
+
+      // Restore the two-thing version: it becomes the current one, and the seven-thing one joins the history.
+      await cloudSlot.restoreSnapshot(b, 'u1', oldest.id);
+      const now = await cloudSlot.readCloudCopy(rows.get('u1'));
+      expect(now.storeState.nodePrototypes.size).toBe(2);
+      expect((await accounts.listCloudSnapshots('history-map')).length).toBeGreaterThanOrEqual(2);
+
+      // Open the five-thing version beside it, saving nowhere in the cloud.
+      const copy = await cloudSlot.openSnapshotAsCopy(b, 'u1', newest.id, 'Earlier');
+      expect(copy.slug).toBe('copy');
+      expect(loaded.nodePrototypes.size).toBe(5);
+      expect(rows.get('copy').cloud).toBeUndefined();
+
+      await accounts.deleteAccount();
+    } finally {
+      await clock({ reset: true });
+    }
+  });
+
+  it('after a downgrade: universes are read-only until you pick one, and the notice shows', async () => {
+    const fakeCall = (path, body) => fetch(`${SERVER}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    await signInAs('google', 'as-bob');
+    await accounts.deleteAccount();
+    await signInAs('google', 'as-bob');
+    cloudSlot.__resetCloudSlotForTests({ delay: 10 });
+    await accounts.startCheckout('cloud');
+    await browseCheckout(lastOpened());
+    await accounts.refreshAccount();
+    const state = (n) => ({
+      graphs: new Map([['g1', { id: 'g1', name: 'Main', instances: new Map(), edgeIds: [] }]]),
+      nodePrototypes: new Map(Array.from({ length: n }, (_, i) => [`t${i}`, { id: `t${i}`, name: `Thing ${i}` }])),
+      edges: new Map()
+    });
+    const rows = new Map(['Alpha', 'Beta', 'Gamma'].map((name) => [name.toLowerCase(), { slug: name.toLowerCase(), name, sourceOfTruth: 'cloud' }]));
+    const b = { getUniverse: (sl) => rows.get(sl), getAllUniverses: () => [...rows.values()], updateUniverse: async (sl, u) => { rows.set(sl, { ...rows.get(sl), ...u }); } };
+    for (const slug of rows.keys()) expect((await cloudSlot.attachCloud(b, slug, state(2))).ok).toBe(true);
+
+    const userId = useAccountStore.getState().me.user.id;
+    await fakeCall('/__fake/subscription-event', { type: 'customer.subscription.deleted', latest: true, customer: `cus_${userId}`, price: 'price_cloud_test', user: userId, status: 'canceled' });
+    await accounts.refreshAccount();
+    const { me } = useAccountStore.getState();
+    expect(me.plan.id).toBe('free');
+    expect(me.over_limit.locked.map((u) => u.slug).sort()).toEqual(['alpha', 'beta', 'gamma']);
+    expect(me.notices.map((n) => n.kind)).toEqual(['locked']);
+
+    expect(await cloudSlot.pushCloudNow(b, 'beta', state(3))).toEqual({ ok: false, error: 'universe_locked' });
+    expect(cloudSlot.cloudStatusFor('beta').status).toBe('locked');
+
+    // The panel in Settings › Account: the notice, and a pick for each.
+    const { default: CloudLimitPanel } = await import('../../../src/components/settings/CloudLimitPanel.jsx');
+    render(<CloudLimitPanel me={me} />);
+    expect(screen.getByText(/Pick the one that keeps Redstring Cloud below/)).toBeTruthy();
+    expect(screen.getAllByText('Keep this one')).toHaveLength(3);
+    fireEvent.click(screen.getAllByText('Keep this one')[1]);
+    await waitFor(() => expect(useAccountStore.getState().me.over_limit.kept.length).toBe(1));
+    const keptSlug = useAccountStore.getState().me.over_limit.kept[0];
+    cloudSlot.__resetCloudSlotForTests({ delay: 10 });
+    expect((await cloudSlot.pushCloudNow(b, keptSlug, state(4))).ok).toBe(true);
+    const other = [...rows.keys()].find((sl) => sl !== keptSlug);
+    expect((await cloudSlot.pushCloudNow(b, other, state(4))).error).toBe('universe_locked');
+
+    const notice = useAccountStore.getState().me.notices[0];
+    await accounts.dismissNotice(notice.id);
+    expect(useAccountStore.getState().me.notices).toEqual([]);
+
+    await accounts.deleteAccount();
+  });
+
   it('links GitHub to a Google account from the signed-in app, then unlinks it', async () => {
     // Clear out any GitHub-only account for Bob, and start Bob's Google account fresh.
     await signInAs('github', 'as-bob');
