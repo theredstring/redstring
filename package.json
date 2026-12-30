@@ -28,6 +28,7 @@
     "bump-version": "node scripts/bump-version.js",
     "dev": "vite",
     "dev:accounts": "bash scripts/dev-accounts.sh",
+    "dev:staging": "bash scripts/dev-staging.sh",
     "harness:shared": "node scripts/shared-universe-harness.mjs",
     "soak:shared": "node scripts/shared-universe-soak.mjs",
     "electron:dev": "node scripts/register-dev-link.cjs && concurrently -k \"npm run oauth\" \"npm run dev\" \"wait-on http://localhost:4001 && cross-env NODE_ENV=development electron .\"",
