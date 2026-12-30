@@ -24,6 +24,7 @@ import { serializeRedstring, parseRedstringBytes, bytesToTextIfSmall, isBlankByt
 import { countUserPrototypes, isRecognizedShape, isEffectivelyEmpty } from '../formats/userDataCounts.js';
 import { checkDestinationBeforeEmptyWrite, isConfirmedNotFound } from './emptyWriteGuard.js';
 import { queueCloudPush, loadFromCloud, readCloudCopy, decideCloudLoad, markCloudConflict, markCloudOffline, pushCloudNow, cloudOwnership } from './accounts/cloudSlot.js';
+import { noteMirrorEdit, clearMirrorEdit } from './gitMirror.js';
 import { decideSlotConflict } from './slotConflictDecision.js';
 import repoDiscoveryCache from './repoDiscoveryCache.js';
 import { freeRepoTarget } from './universeUpload.js';
@@ -2371,6 +2372,12 @@ class UniverseBackend {
     const universeFolder = universe.gitRepo.universeFolder || universeSlug;
     // GitSyncEngine signature: (provider, sourceOfTruth, universeSlug, fileBaseName, universeFolder)
     const engine = new GitSyncEngine(provider, sourceOfTruth, universeSlug, fileName, universeFolder);
+
+    // Redstring Cloud as primary: the repository is a one-way copy of it.
+    this._wireGitMirror(engine, universeSlug);
+    if (sourceOfTruth === SOURCE_OF_TRUTH.CLOUD) {
+      engine.setMirror(true, { mirrorSha: (universe.cloud || universe.raw?.cloud)?.gitMirrorSha || null });
+    }
 
     // Set up event handlers
     engine.onStatusChange((status) => {
@@ -9118,17 +9125,66 @@ class UniverseBackend {
    * cloud isn't built yet, and two primaries that both sync both ways is the
    * three-way case this design avoids.
    */
+  /**
+   * The engine's mirror callbacks: remember the version written to the
+   * repository (kept with the cloud slot, so a restart knows it), and show an
+   * outside edit when one is found.
+   */
+  _wireGitMirror(engine, universeSlug) {
+    engine.onMirrorWrite = (sha) => {
+      const live = this.getUniverse(universeSlug);
+      const cloud = live?.cloud || live?.raw?.cloud;
+      if (!cloud || cloud.gitMirrorSha === sha) return;
+      this.updateUniverse(universeSlug, { cloud: { ...cloud, gitMirrorSha: sha } }, { silent: true }).catch(() => {});
+    };
+    engine.onOutsideEdit = (edit) => {
+      noteMirrorEdit(universeSlug, edit);
+      const live = this.getUniverse(universeSlug);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('redstring:git-mirror-edit', { detail: { universeSlug, universeName: live?.name || universeSlug, readable: !!edit?.readable } }));
+      }
+    };
+  }
+
+  /**
+   * The person's answer to an edit made in a mirrored repository outside
+   * Redstring. 'bring-in' loads the repository's version into the open
+   * universe and saves it, so it becomes the new cloud version (and the
+   * repository's base). 'skip' saves the cloud copy over it; Git history
+   * keeps the edit. Only for the open universe.
+   */
+  async resolveMirrorEdit(universeSlug, choice) {
+    if (choice !== 'bring-in' && choice !== 'skip') throw new Error('Choose bring-in or skip.');
+    const engine = this.gitSyncEngines.get(universeSlug);
+    if (!engine?.outsideEdit) {
+      clearMirrorEdit(universeSlug);
+      return null;
+    }
+    if (universeSlug !== this.activeUniverseSlug || !this.storeOperations?.loadUniverseFromFile) {
+      const error = new Error('Open the universe first.');
+      error.code = 'NOT_ACTIVE';
+      throw error;
+    }
+    const edit = engine.resolveOutsideEdit(choice);
+    clearMirrorEdit(universeSlug);
+    if (choice === 'bring-in') {
+      const { storeState } = importFromRedstring(edit.data);
+      if (!storeState) throw new Error('The repository version could not be read.');
+      this.storeOperations.loadUniverseFromFile({ ...storeState, _universeSlug: universeSlug });
+    }
+    await this.forceSave(universeSlug);
+    this.notifyStatus('success', choice === 'bring-in'
+      ? 'Brought the repository\'s change in. It is the cloud version now.'
+      : 'Kept the cloud copy. The repository\'s change stays in its history.');
+    return { choice };
+  }
+
   async _makeCloudPrimary(universe) {
     const slug = universe.slug;
     const cloud = universe.cloud || universe.raw?.cloud;
     if (!cloud?.enabled) {
       const error = new Error('Turn on the Redstring Cloud slot first.');
       error.code = 'CLOUD_SLOT_OFF';
-      throw error;
-    }
-    if (universe.gitRepo?.linkedRepo || universe.raw?.gitRepo?.linkedRepo) {
-      const error = new Error('Redstring Cloud can\'t be primary while a repository is linked yet. Remove the repository, or keep Git primary for now.');
-      error.code = 'CLOUD_PRIMARY_WITH_REPO';
       throw error;
     }
     if (slug !== this.activeUniverseSlug || !this.storeOperations?.getState) {
@@ -9145,6 +9201,12 @@ class UniverseBackend {
       throw error;
     }
     await this.updateUniverse(slug, { sourceOfTruth: SOURCE_OF_TRUTH.CLOUD });
+    // A linked repository becomes a one-way copy, starting from the version this device last synced there.
+    const engine = this.gitSyncEngines.get(slug);
+    if (engine) {
+      const known = typeof engine.lastKnownRemoteSha === 'string' ? engine.lastKnownRemoteSha : null;
+      engine.setMirror(true, { mirrorSha: (universe.cloud || universe.raw?.cloud)?.gitMirrorSha || known });
+    }
     this.notifyStatus('success', `Redstring Cloud is now the primary for ${universe.name || slug}`);
     return this.getUniverse(slug);
   }
@@ -9331,6 +9393,8 @@ class UniverseBackend {
 
       if (engine && typeof engine.setSourceOfTruth === 'function') {
         try {
+          engine.setMirror?.(false);
+          clearMirrorEdit(universeSlug);
           engine.setSourceOfTruth(sourceType === 'git' ? SOURCE_OF_TRUTH.GIT : SOURCE_OF_TRUTH.LOCAL);
         } catch (modeErr) {
           umWarn('[UniverseBackend] Failed to set Git engine source-of-truth mode:', modeErr);

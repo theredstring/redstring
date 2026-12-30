@@ -88,3 +88,24 @@ describe('the Redstring Cloud storage slot', () => {
   });
 });
 
+
+describe('an edit made in a mirrored repository', () => {
+  it('shows only when there is one, offers both choices for a readable one and only Skip otherwise', async () => {
+    const { default: MirrorEditNotice } = await import('../../src/components/universe-manager/MirrorEditNotice.jsx');
+    const { useGitMirrorStore } = await import('../../src/services/gitMirror.js');
+    useGitMirrorStore.setState({ bySlug: {} });
+    const first = render(<MirrorEditNotice universe={{ slug: 'u1' }} theme={theme} />);
+    expect(first.container.textContent).toBe('');
+    first.unmount();
+    useGitMirrorStore.setState({ bySlug: { u1: { sha: 'x', readable: true } } });
+    const second = render(<MirrorEditNotice universe={{ slug: 'u1' }} theme={theme} />);
+    expect(screen.getByText(/changed outside Redstring/)).toBeTruthy();
+    expect(screen.getByText('Bring it in')).toBeTruthy();
+    expect(screen.getByText('Skip it')).toBeTruthy();
+    second.unmount();
+    useGitMirrorStore.setState({ bySlug: { u1: { sha: 'x', readable: false } } });
+    render(<MirrorEditNotice universe={{ slug: 'u1' }} theme={theme} />);
+    expect(screen.queryByText('Bring it in')).toBeNull();
+    expect(screen.getByText(/can only be skipped/)).toBeTruthy();
+  });
+});
