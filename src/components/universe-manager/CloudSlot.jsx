@@ -4,8 +4,10 @@
  * always show it: signed in, it's ready to save with one press; signed out,
  * it says to sign in. Builds without accounts never show it.
  *
- * The slot is a backup that follows the universe's saves; see
- * src/services/accounts/cloudSlot.js for what it writes and when.
+ * The cloud is either the universe's source of truth or a copy of it; see
+ * src/services/accounts/cloudSlot.js for what it writes and when. As the
+ * source of truth it wins a clash, with this device's edits kept as a backup
+ * universe first.
  */
 import React, { useState } from 'react';
 import { Cloud, X, Upload, Download, LogIn, History } from 'lucide-react';
@@ -107,10 +109,26 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
     noteCloudPrimary(universe.slug, true);
   });
 
+  const settleClash = () => run(async () => {
+    const result = await universeBackend.resolveCloudClash(universe.slug);
+    if (!result?.ok) {
+      await showNotice({ title: "Couldn't keep a backup", message: "This device's copy stays open, and nothing uploads until a backup can be kept. Free some space in this browser and try again.", variant: 'error' });
+    }
+  });
+
+  const openBackup = () => run(async () => {
+    await universeBackend.switchActiveUniverse(cloud.lastBackup.slug);
+  });
+
+  const dismissBackup = () => run(async () => {
+    const { lastBackup: _seen, ...rest } = cloud;
+    await universeBackend.updateUniverse(universe.slug, { cloud: rest });
+  });
+
   const keepThis = () => run(async () => {
     const ok = await askConfirm({
       title: 'Replace the cloud copy with this one?',
-      message: 'The changes made on the other device are lost from the cloud.',
+      message: "This device is this universe's source of truth. The copy the other device saved stays in the cloud's earlier versions.",
       confirmLabel: 'Replace cloud copy',
       variant: 'warning'
     });
@@ -208,10 +226,24 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
           onError={(error) => showNotice({ title: "Couldn't reach the earlier versions", message: ERROR_WORDS[error?.code] || error?.message || 'Try again in a moment.', variant: 'error' })}
         />
       )}
-      {status === 'conflict' && mine && (
+      {status === 'conflict' && mine && primary && (
+        // The cloud is the source of truth, so it wins; this is only here when keeping the backup failed.
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <PanelIconButton icon={Upload} label="Keep this one" size={12} variant="outline" style={{ fontSize: '0.7rem' }} disabled={busy} onClick={keepThis} />
+          <PanelIconButton icon={Download} label="Keep my changes as a backup, then open the cloud copy" size={12} variant="outline" style={{ fontSize: '0.7rem' }} disabled={busy} onClick={settleClash} />
+        </div>
+      )}
+      {status === 'conflict' && mine && !primary && (
+        // This device is the source of truth here; the cloud only keeps a copy.
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <PanelIconButton icon={Upload} label="Save this one to the cloud" size={12} variant="outline" style={{ fontSize: '0.7rem' }} disabled={busy} onClick={keepThis} />
           <PanelIconButton icon={Download} label="Open the cloud copy" size={12} variant="outline" style={{ fontSize: '0.7rem' }} disabled={busy} onClick={openTheirs} />
+        </div>
+      )}
+      {enabled && mine && cloud?.lastBackup?.slug && universeBackend.getUniverse?.(cloud.lastBackup.slug) && (
+        <div data-cloud-clash-backup={cloud.lastBackup.slug} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.68rem', color: theme.canvas.textSecondary }}>
+          <span>Changes from this device that another device's save replaced are in “{cloud.lastBackup.name}”.</span>
+          <PanelIconButton label="Open it" size={12} variant="outline" style={{ fontSize: '0.7rem' }} disabled={busy} onClick={openBackup} />
+          <PanelIconButton label="Got it" size={12} variant="outline" style={{ fontSize: '0.7rem' }} disabled={busy} onClick={dismissBackup} />
         </div>
       )}
     </div>

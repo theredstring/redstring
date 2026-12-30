@@ -132,6 +132,38 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
   });
 
   // Cy, not Ada: the other end-to-end file runs at the same time as Ada, and deleting an account there would sign this one out.
+  it('new universes start in the cloud on Free until its one is used, then on this device', async () => {
+    const { createUniverseWhereDefault, __resetNewUniverseHomeForTests } = await import('../../../src/services/accounts/cloudDefault.js');
+    __resetNewUniverseHomeForTests();
+    const rows = new Map();
+    let active = null;
+    const state = (slug) => ({
+      _universeSlug: slug,
+      graphs: new Map([['g1', { id: 'g1', name: 'Main', instances: new Map(), edgeIds: [] }]]),
+      nodePrototypes: new Map([['t1', { id: 't1', name: 'Thing' }]]),
+      edges: new Map()
+    });
+    const laptop = { getUniverse: (s) => rows.get(s), updateUniverse: async (s, u) => { rows.set(s, { ...rows.get(s), ...u }); } };
+    const create = async (name) => { const slug = name.toLowerCase(); rows.set(slug, { slug, name, sourceOfTruth: 'local' }); active = slug; return slug; };
+
+    await signInAs('google', 'as-cy');
+    await accounts.deleteAccount();
+    await signInAs('google', 'as-cy');
+    cloudSlot.__resetCloudSlotForTests({ delay: 10 });
+    const first = await createUniverseWhereDefault(laptop, 'Atlas', { create, getState: () => state(active) });
+    expect(first).toEqual({ slug: 'atlas', cloud: true });
+    expect(rows.get('atlas')).toMatchObject({ sourceOfTruth: 'cloud', cloud: { enabled: true, slug: 'atlas' } });
+    expect((await accounts.listCloudUniverses()).map((u) => u.slug)).toEqual(['atlas']);
+
+    await accounts.refreshAccount();
+    const second = await createUniverseWhereDefault(laptop, 'Basin', { create, getState: () => state(active) });
+    expect(second).toEqual({ slug: 'basin', cloud: false, reason: 'plan_full' });
+    expect(rows.get('basin').sourceOfTruth).toBe('local');
+    expect(rows.get('basin').cloud).toBeUndefined();
+    expect((await accounts.listCloudUniverses()).map((u) => u.slug)).toEqual(['atlas']);
+    await accounts.deleteAccount();
+  });
+
   it("one computer, two accounts: Cy's cloud universe never reaches Bob's cloud", async () => {
     const state = (n) => ({
       graphs: new Map([['g1', { id: 'g1', name: 'Main', instances: new Map(), edgeIds: [] }]]),

@@ -15,6 +15,7 @@ import useGraphStore from '../../store/graphStore.js';
 import universeBackend from '../../services/universeBackend.js';
 import { askConfirm, hasAppDialogHost } from '../shared/appDialogs.js';
 import CloudLimitPanel from './CloudLimitPanel.jsx';
+import NewUniverseHomeRow from './NewUniverseHomeRow.jsx';
 import { attachCloud, pushCloudNow, openCloudUniverse, prepareSignOut, closeCloudUniversesForSignOut } from '../../services/accounts/cloudSlot.js';
 
 /**
@@ -268,6 +269,7 @@ const AccountSection = () => {
       </SettingsSection>
 
       <SettingsSection title="Redstring Cloud">
+        <NewUniverseHomeRow me={me} />
         <SettingsRow
           title={activeCloud ? 'The open universe saves to the cloud' : 'Save the open universe to the cloud'}
           description={!activeUniverse
