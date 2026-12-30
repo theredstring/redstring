@@ -14,6 +14,7 @@ import { buildSharedLink, isInstalledApp, openInApp } from '../../services/share
 import { sharedLinkForUniverse } from '../../services/universeShare.js';
 import ShareUniverse from './ShareUniverse.jsx';
 import CloudSlot from './CloudSlot.jsx';
+import MirrorEditNotice from './MirrorEditNotice.jsx';
 import useCopyHandoff from '../../store/copyHandoff.js';
 import './CopyHandoff.css';
 
@@ -1451,6 +1452,7 @@ const UniversesList = ({
 
                           {/* Redstring Cloud Slot (signed-in accounts only) */}
                           <CloudSlot universe={universe} theme={theme} isSlim={isSlim} isVerySlim={isVerySlim} />
+                          <MirrorEditNotice universe={universe} theme={theme} />
                         </div>
                       </div>
 

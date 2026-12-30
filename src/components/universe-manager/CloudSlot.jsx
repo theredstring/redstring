@@ -99,7 +99,7 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
   const makePrimary = () => run(async () => {
     const ok = await askConfirm({
       title: 'Make Redstring Cloud the source of truth?',
-      message: 'This universe is uploaded now, and from then on the cloud copy is the one it opens from. A linked local file keeps a copy.',
+      message: 'This universe is uploaded now, and from then on the cloud copy is the one it opens from. A linked local file and a linked repository keep copies of it.',
       confirmLabel: 'Make it primary'
     });
     if (ok !== true) return;
@@ -189,12 +189,12 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <SourceOfTruthPill
             isSourceOfTruth={primary}
-            canToggle={!primary && mine && !repoLinked && status !== 'conflict' && !busy}
+            canToggle={!primary && mine && status !== 'conflict' && !busy}
             onSelect={makePrimary}
           />
-          {!primary && repoLinked && (
+          {primary && repoLinked && (
             <span style={{ fontSize: '0.66rem', color: theme.canvas.textSecondary }}>
-              Can't be primary while a repository is linked yet.
+              The repository is a copy of the cloud: saves go out to it, and changes made there are shown to you first.
             </span>
           )}
         </div>

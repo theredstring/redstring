@@ -311,11 +311,19 @@ export async function detachCloud(backend, slug) {
     pending.delete(slug);
   }
   if (!cloud) return;
-  // The primary moves to this device's copy, so the universe never points at a slot that's off.
-  const primary = isCloudPrimary(universe)
-    ? { sourceOfTruth: (universe.localFile?.enabled || universe.raw?.localFile?.enabled) ? 'local' : 'browser' }
-    : {};
+  // The primary moves to this device's file, or the repository, or browser
+  // storage, so the universe never points at a slot that's off. A repository
+  // that was a one-way copy syncs both ways again as the primary.
+  const repoLinked = !!(universe.gitRepo?.linkedRepo || universe.raw?.gitRepo?.linkedRepo);
+  const fileLinked = !!(universe.localFile?.enabled || universe.raw?.localFile?.enabled);
+  const next = fileLinked ? 'local' : repoLinked ? 'git' : 'browser';
+  const primary = isCloudPrimary(universe) ? { sourceOfTruth: next } : {};
   await backend.updateUniverse(slug, { cloud: { ...cloud, enabled: false }, ...primary });
+  const engine = backend.gitSyncEngines?.get?.(slug);
+  if (engine && primary.sourceOfTruth) {
+    engine.setMirror?.(false);
+    try { engine.setSourceOfTruth?.(next === 'git' ? 'git' : 'local'); } catch { /* engine keeps its mode */ }
+  }
   setStatus(slug, 'idle', null, { enabled: false });
 }
 
