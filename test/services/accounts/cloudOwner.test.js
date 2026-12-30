@@ -19,7 +19,7 @@ import {
   attachCloud, pushCloudNow, queueCloudPush, readCloudCopy, openCloudUniverse, cloudOwnership, cloudStatusFor,
   markCloudConflict, __resetCloudSlotForTests
 } from '../../../src/services/accounts/cloudSlot.js';
-import { __setSecretBackendForTests, setSecret } from '../../../src/utils/secureStore.js';
+import { __setSecretBackendForTests, setSecret, getSecret } from '../../../src/utils/secureStore.js';
 
 const UniverseBackend = Object.getPrototypeOf(universeBackend).constructor;
 const BASE = 'https://accounts.example.test';
@@ -268,5 +268,24 @@ describe('the account read during a switch', () => {
     release();
     await reading;
     expect(useAccountStore.getState()).toMatchObject({ status: 'signed-out', me: null });
+  });
+
+  it("a refusal for a session that's already been replaced doesn't sign the new one out", async () => {
+    signIn(ADA);
+    let release;
+    globalThis.fetch = vi.fn(async () => {
+      await new Promise((r) => { release = r; });
+      return json(401, { error: 'unauthenticated' });
+    });
+    const reading = refreshAccount();
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    // A new sign-in lands while the old session's request is out.
+    await setSecret(SESSION_SECRET, `rss_${'n'.repeat(43)}`);
+    __resetAccountsForTests({ open: () => {} });
+    signIn(BOB);
+    release();
+    await reading;
+    expect(useAccountStore.getState()).toMatchObject({ status: 'signed-in', me: { user: { id: BOB } } });
+    expect(await getSecret(SESSION_SECRET)).toBe(`rss_${'n'.repeat(43)}`);
   });
 });
