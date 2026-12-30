@@ -4573,6 +4573,18 @@ class UniverseBackend {
     };
     // Another account's universe stays closed here: the list is on this device,
     // but the universe belongs to whoever saved it to their cloud.
+    // Closed by signing out on purpose: it stays shut until its own account
+    // signs in here again, and then opens as usual.
+    if (universe.cloud?.closed) {
+      if (cloudOwnership(universe) !== 'mine') {
+        const error = new Error(`${universe.name || slug} was closed when you signed out. Sign in to Redstring Cloud again to open it.`);
+        error.code = 'CLOUD_CLOSED_SIGNED_OUT';
+        throw error;
+      }
+      const { closed: _closed, ...open } = universe.cloud;
+      await this.updateUniverse(slug, { cloud: open }, { silent: true });
+      universe = this.getUniverse(slug) || { ...universe, cloud: open };
+    }
     if (cloudOwnership(universe) === 'other') {
       const error = new Error(`${universe.name || slug} is saved in another Redstring account. Sign in as that account to open it.`);
       error.code = 'CLOUD_OTHER_ACCOUNT';
