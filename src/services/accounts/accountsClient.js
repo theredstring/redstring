@@ -176,9 +176,11 @@ async function request(path, { method = 'GET', body, auth = true, headers = {}, 
   const base = getAccountsUrl();
   if (!base) throw new AccountError('accounts_disabled', 0);
   const init = { method, headers: { ...headers }, credentials: 'omit', cache: 'no-store', redirect: 'error' };
+  let sentToken = null;
   if (auth) {
     const token = await readToken();
     if (!token) throw new AccountError('signed_out', 401);
+    sentToken = token;
     init.headers.Authorization = `Bearer ${token}`;
   }
   if (body !== undefined) {
@@ -200,6 +202,9 @@ async function request(path, { method = 'GET', body, auth = true, headers = {}, 
   } finally {
     if (timer) clearTimeout(timer);
   }
+  // A refusal of a session that's already gone (signed out, or another sign-in
+  // since) says nothing about the session there is now: leave it alone.
+  if (res.status === 401 && auth && tokenCache !== sentToken) throw new AccountError('signed_out', 401);
   if (res.status === 401 && auth) {
     // The session ended on the server (signed out elsewhere, expired, revoked).
     // Nothing on this device is closed or removed: work goes on here, and its
