@@ -14,6 +14,7 @@ import { formatBytes, formatLimit } from '../../utils/formatBytes.js';
 import useGraphStore from '../../store/graphStore.js';
 import universeBackend from '../../services/universeBackend.js';
 import { askConfirm, hasAppDialogHost } from '../shared/appDialogs.js';
+import CloudLimitPanel from './CloudLimitPanel.jsx';
 import { attachCloud, pushCloudNow, openCloudUniverse, prepareSignOut, closeCloudUniversesForSignOut } from '../../services/accounts/cloudSlot.js';
 
 /**
@@ -101,6 +102,9 @@ const errorText = (error) => {
     case 'no_universe': return 'Open a universe first.';
     case 'cloud_name_taken': return 'Your cloud already has a universe with that name.';
     case 'empty_refused': return 'This universe is empty, so it was not saved over the cloud copy.';
+    case 'universe_locked': return "This universe is read-only in the cloud since your plan changed. Pick it to keep, or save it to a file.";
+    case 'keep_limit': return 'Your plan keeps no more cloud universes than that.';
+    case 'not_over_limit': return 'Your plan has room for all your cloud universes again.';
     case 'other_account': return 'This universe is saved in another Redstring account. Make a copy of it to save it to yours.';
     case 'owner_unknown': return "This universe was linked before Redstring recorded whose cloud it is. Turn its cloud slot off, then save it here again.";
     case 'blocked_url': return "Redstring won't open that address.";
@@ -213,7 +217,8 @@ const AccountSection = () => {
 
   const { user, identities = [], plan, usage } = me;
   const linked = new Set(identities.map((i) => i.provider));
-  const overLimit = usage.bytes > plan.max_bytes || (plan.max_universes != null && usage.universes > plan.max_universes);
+  // Too many universes after a downgrade has its own panel (CloudLimitPanel); this is for space.
+  const overLimit = usage.bytes > plan.max_bytes || (!me?.over_limit && plan.max_universes != null && usage.universes > plan.max_universes);
   const canBuy = config?.billing && plan.id === 'free';
   const activeUniverse = universeBackend.getActiveUniverse?.();
   const activeCloud = activeUniverse?.cloud?.enabled ? activeUniverse.cloud : null;
@@ -260,6 +265,7 @@ const AccountSection = () => {
           you free up space or upgrade.
         </div>
       )}
+      <CloudLimitPanel me={me} onError={(err) => setError(errorText(err))} />
       {canBuy && plans.filter((p) => p.id !== 'free').map((p) => (
         <Row key={p.id} title={planTitle(p)} description={[planSummary(p), planExtra(p)].filter(Boolean).join('. ')}>
           {button(p.for_sale ? `Get ${p.name}` : 'Not yet', () => run(`buy-${p.id}`, () => startCheckout(p.id)), { disabled: !p.for_sale || !!busy })}

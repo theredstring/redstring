@@ -1,6 +1,6 @@
 import React from 'react';
-import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import CloudSlot from '../../src/components/universe-manager/CloudSlot.jsx';
 import useAccountStore from '../../src/services/accounts/accountStore.js';
 import { __setAccountsUrlForTests } from '../../src/services/accounts/accountsConfig.js';
@@ -67,6 +67,24 @@ describe('the Redstring Cloud storage slot', () => {
     const { container } = render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map', etag: '"e1"' })} theme={theme} />);
     expect(container.querySelector('[data-cloud-slot-state="owner-unknown"]')).toBeTruthy();
     expect(screen.getByText(/paused until the account that saved it signs in/)).toBeTruthy();
+  });
+  it('lists earlier versions on request, with Restore only for the open universe', async () => {
+    const { __resetAccountsForTests, SESSION_SECRET } = await import('../../src/services/accounts/accountsClient.js');
+    const { __setSecretBackendForTests, setSecret } = await import('../../src/utils/secureStore.js');
+    __setSecretBackendForTests(null);
+    __resetAccountsForTests({ open: () => {} });
+    await setSecret(SESSION_SECRET, `rss_${'d'.repeat(43)}`);
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ snapshots: [
+      { id: 'snp_aaaaaaaaaaaaaaaaaaaa', saved_at: Date.UTC(2026, 11, 28, 15), size_bytes: 2048 },
+      { id: 'snp_bbbbbbbbbbbbbbbbbbbb', saved_at: Date.UTC(2026, 11, 21, 15), size_bytes: 1024 }
+    ] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const { container } = render(<CloudSlot universe={universe({ enabled: true, slug: 'my-map', accountId: 'acct-ada' })} theme={theme} />);
+    expect(container.querySelector('[data-cloud-history]')).toBeNull();
+    fireEvent.click(container.querySelector('button[title="Earlier versions"]'));
+    await waitFor(() => expect(container.querySelectorAll('[data-snapshot]').length).toBe(2));
+    expect(String(fetch.mock.calls[0][0])).toMatch(/\/v1\/universes\/my-map\/snapshots$/);
+    expect(screen.getAllByText('Restore')[0].closest('button').disabled).toBe(true);
+    expect(screen.getAllByText('Open a copy')).toHaveLength(2);
   });
 });
 

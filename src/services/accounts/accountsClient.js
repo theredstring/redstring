@@ -431,6 +431,38 @@ export async function uploadCloudCopy({ slug, name, text, body = null, etag = nu
   return { universe: data.universe, etag: res.headers.get('ETag') };
 }
 
+const SNAPSHOT_ID = /^snp_[A-Za-z0-9_-]{16,40}$/;
+
+/** A cloud universe's version history, newest first: [{ id, saved_at, size_bytes }]. */
+export async function listCloudSnapshots(slug) {
+  if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
+  const { snapshots } = await request(`/v1/universes/${slug}/snapshots`);
+  return Array.isArray(snapshots) ? snapshots.filter((s) => SNAPSHOT_ID.test(s?.id || '')) : [];
+}
+
+/** One past version of a cloud universe, as the universe file's bytes. */
+export async function downloadCloudSnapshot(slug, snapshotId) {
+  if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
+  if (!SNAPSHOT_ID.test(snapshotId || '')) throw new AccountError('invalid_snapshot', 0);
+  const res = await request(`/v1/universes/${slug}/snapshots/${snapshotId}`, { raw: true, timeoutMs: TRANSFER_TIMEOUT_MS });
+  return { bytes: new Uint8Array(await res.arrayBuffer()) };
+}
+
+/** Over the plan's universe count after a downgrade: the universe that keeps Redstring Cloud. */
+export async function keepCloudUniverse(slug) {
+  if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
+  const result = await request(`/v1/universes/${slug}/keep`, { method: 'POST' });
+  await refreshAccount();
+  return result;
+}
+
+/** The person dismissed a notice the app showed. */
+export async function dismissNotice(id) {
+  if (!/^ntc_[A-Za-z0-9_-]{16,40}$/.test(id || '')) throw new AccountError('invalid_notice', 0);
+  await request(`/v1/notices/${id}/seen`, { method: 'POST' });
+  await refreshAccount();
+}
+
 /** The text of a cloud copy, for opening as a new universe. */
 export async function downloadCloudCopy(slug, { bytes = false } = {}) {
   if (!SLUG.test(slug)) throw new AccountError('invalid_slug', 0);
