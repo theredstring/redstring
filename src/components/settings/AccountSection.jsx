@@ -43,6 +43,8 @@ const errorText = (error) => {
     case 'no_universe': return 'Open a universe first.';
     case 'cloud_name_taken': return 'Your cloud already has a universe with that name.';
     case 'empty_refused': return 'This universe is empty, so it was not saved over the cloud copy.';
+    case 'other_account': return 'This universe is saved in another Redstring account. Make a copy of it to save it to yours.';
+    case 'owner_unknown': return "This universe was linked before Redstring recorded whose cloud it is. Turn its cloud slot off, then save it here again.";
     case 'blocked_url': return "Redstring won't open that address.";
     case 'rate_limited': return 'Too many tries. Wait a minute and try again.';
     default: return describeAccountError(error?.code);
@@ -178,7 +180,8 @@ const AccountSection = () => {
       return;
     }
     setReplaceSlug(null);
-    if (result && !result.ok && result.error) throw Object.assign(new Error(result.error), { code: result.error });
+    const failed = result && !result.ok && (result.error || (['other_account', 'owner_unknown'].includes(result.skipped) && result.skipped));
+    if (failed) throw Object.assign(new Error(failed), { code: failed });
     loadCloud();
   });
   const replaceName = replaceSlug && activeUniverse && replaceSlug === activeUniverse.slug

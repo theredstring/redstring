@@ -96,7 +96,8 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     expect(read.storeState.nodePrototypes.size).toBeGreaterThanOrEqual(5);
 
     // A second device that last saw the first copy can't write over the newer one.
-    const phone = device({ enabled: true, slug: 'cloud-map', etag: '"stale"', lastSavedUserNodes: 2 });
+    // The same account's phone, which last saw an older copy.
+    const phone = device({ enabled: true, slug: 'cloud-map', accountId: useAccountStore.getState().me.user.id, etag: '"stale"', lastSavedUserNodes: 2 });
     phone.getUniverse('u1').slug = 'u1';
     expect((await cloudSlot.pushCloudNow(phone, 'u1', state(1))).error).toBe('changed_elsewhere');
     expect(cloudSlot.cloudStatusFor('u1').status).toBe('conflict');
@@ -130,6 +131,54 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
     await accounts.deleteAccount();
   });
 
+  it("one computer, two accounts: Ada's cloud universe never reaches Bob's cloud", async () => {
+    const state = (n) => ({
+      graphs: new Map([['g1', { id: 'g1', name: 'Main', instances: new Map(), edgeIds: [] }]]),
+      nodePrototypes: new Map(Array.from({ length: n }, (_, i) => [`t${i}`, { id: `t${i}`, name: `Thing ${i}` }])),
+      edges: new Map()
+    });
+    const rows = new Map([['u1', { slug: 'u1', name: 'Laptop Journal' }]]);
+    const laptop = { getUniverse: (s) => rows.get(s), updateUniverse: async (s, u) => { rows.set(s, { ...rows.get(s), ...u }); } };
+
+    await signInAs('google', 'as-bob');
+    await accounts.deleteAccount();
+    await signInAs('google', 'as-ada');
+    await accounts.deleteAccount();
+    await signInAs('google', 'as-ada');
+    cloudSlot.__resetCloudSlotForTests({ delay: 10 });
+    expect((await cloudSlot.attachCloud(laptop, 'u1', state(3))).ok).toBe(true);
+    const adaId = useAccountStore.getState().me.user.id;
+    expect(rows.get('u1').cloud.accountId).toBe(adaId);
+
+    // Ada signs out; Bob signs in on the same computer and has a journal of the same name.
+    await accounts.signOut();
+    await signInAs('google', 'as-bob');
+    expect(useAccountStore.getState().me.user.id).not.toBe(adaId);
+    const bobRows = new Map([['b1', { slug: 'b1', name: 'Laptop Journal' }]]);
+    const bobs = { getUniverse: (s) => bobRows.get(s), updateUniverse: async (s, u) => { bobRows.set(s, { ...bobRows.get(s), ...u }); } };
+    expect((await cloudSlot.attachCloud(bobs, 'b1', state(1))).ok).toBe(true);
+    const bobEtag = (await accounts.listCloudUniverses())[0].etag;
+
+    // Ada's universe saves, a forced "Keep this one" and turning it back on all stop before the server.
+    expect(await cloudSlot.pushCloudNow(laptop, 'u1', state(4))).toEqual({ ok: false, skipped: 'other_account' });
+    expect(await cloudSlot.pushCloudNow(laptop, 'u1', state(4), { replace: true })).toEqual({ ok: false, skipped: 'other_account' });
+    await expect(cloudSlot.attachCloud(laptop, 'u1', state(4), { replace: true })).rejects.toMatchObject({ code: 'other_account' });
+    expect(await cloudSlot.readCloudCopy(rows.get('u1'))).toEqual({ state: 'unreachable', code: 'other_account' });
+    const bobCloud = await accounts.listCloudUniverses();
+    expect(bobCloud).toHaveLength(1);
+    expect(bobCloud[0].etag).toBe(bobEtag);
+
+    // Back as Ada, her saves carry on to her own copy.
+    await accounts.signOut();
+    await signInAs('google', 'as-ada');
+    expect((await cloudSlot.pushCloudNow(laptop, 'u1', state(4))).ok).toBe(true);
+    expect((await accounts.listCloudUniverses()).map((u) => u.slug)).toEqual(['laptop-journal']);
+
+    await accounts.deleteAccount();
+    await signInAs('google', 'as-bob');
+    await accounts.deleteAccount();
+  });
+
   it('two devices with Cloud as primary: the newer cloud copy opens, and edits on both clash', async () => {
     await signInAs('google', 'as-ada');
     await accounts.deleteAccount();
@@ -151,7 +200,7 @@ describe.skipIf(!SERVER)('accounts end to end', () => {
 
     // The phone has seen nothing yet: it opens the cloud copy.
     const phone = device();
-    phone.rows.set('u1', { ...phone.rows.get('u1'), cloud: { enabled: true, slug: 'shared-map' } });
+    phone.rows.set('u1', { ...phone.rows.get('u1'), cloud: { enabled: true, slug: 'shared-map', accountId: useAccountStore.getState().me.user.id } });
     let read = await cloudSlot.readCloudCopy(phone.getUniverse('u1'));
     expect(cloudSlot.decideCloudLoad({ device: null, cloud: read, meta: phone.getUniverse('u1').cloud })).toEqual({ use: 'cloud' });
     phone.rows.set('u1', { ...phone.getUniverse('u1'), cloud: { ...phone.getUniverse('u1').cloud, etag: read.etag } });
