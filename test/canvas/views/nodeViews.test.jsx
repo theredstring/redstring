@@ -94,6 +94,33 @@ describe('views on the canvas', () => {
     expect(container.querySelector('input')).toBeNull();
   });
 
+  it('List lines are bars shaped like small nodes, in each Thing\'s color, with no bullets', () => {
+    useGraphStore.setState((state) => ({
+      nodePrototypes: new Map(state.nodePrototypes).set('membrane', { ...state.nodePrototypes.get('membrane'), color: '#f2e6a0' }),
+    }));
+    const { container, dims } = draw('list');
+    const layout = dims.viewLayout;
+    const bars = [...container.querySelectorAll('.node-view-bar')];
+    // Four Things and the quieter bar that adds one.
+    expect(bars).toHaveLength(5);
+    expect(bars[4].classList.contains('node-view-bar-quiet')).toBe(true);
+    // A node's rounding for the bar's height (NODE_CORNER_RADIUS over NODE_HEIGHT).
+    expect(layout.barRadius / layout.barH).toBeCloseTo(40 / 100);
+    expect(parseFloat(bars[0].style.borderRadius)).toBeCloseTo(layout.barRadius);
+    expect(parseFloat(bars[0].style.height)).toBeCloseTo(layout.barH);
+    // Membrane is light, so its name is dark; Nucleus is dark red, so its name is light.
+    const membrane = bars[0];
+    const nucleus = bars[1];
+    expect(membrane.style.background).toMatch(/rgb\(242, 230, 160\)|#f2e6a0/i);
+    expect(membrane.style.color).not.toBe(nucleus.style.color);
+    // Nested lines sit in from the left; the bar and its gap fill the row exactly.
+    const rows = [...container.querySelectorAll('.node-view-row')];
+    expect(parseFloat(rows[2].style.paddingLeft)).toBeCloseTo(layout.indent);
+    expect(layout.barH + layout.barGap).toBeCloseTo(layout.rowLH);
+    // No round markers left anywhere.
+    expect(container.querySelector('[style*="50%"]')).toBeNull();
+  });
+
   it('List, selected, is written in: a new line adds a Thing, Tab moves a line under the one above', () => {
     const { container, handlers } = draw('list', {}, { editable: true, isSelected: true });
     const add = container.querySelector('input[data-row-key="draft"]');

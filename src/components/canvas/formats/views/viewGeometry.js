@@ -6,7 +6,7 @@
  * instance's own size (sizeMul), like a plain node's.
  */
 import {
-  EXPANDED_NODE_WIDTH, NODE_PADDING, NODE_CORNER_RADIUS, IMAGE_MIN_ASPECT, IMAGE_MAX_ASPECT,
+  EXPANDED_NODE_WIDTH, NODE_HEIGHT, NODE_PADDING, NODE_CORNER_RADIUS, IMAGE_MIN_ASPECT, IMAGE_MAX_ASPECT,
 } from '../../../../constants.js';
 import { measureTextBlockHeight, getTextMetricsVersion } from '../../../../services/textMeasurement.js';
 
@@ -54,10 +54,18 @@ export function viewDimensions(node, view, textSettings = {}, { rowCount = 0, ne
   const titleLH = titlePx * 1.2 * lineSpacing;
   const bodyPx = 45 * BODY_SHARE * fontSize * nodeScale;
   const bodyLH = bodyPx * 1.45 * lineSpacing;
-  const rowLH = bodyPx * 1.7 * lineSpacing;
   const gap = pad * 0.45;
+  // A List's lines are bars shaped like small nodes: a node's rounding for
+  // their height (NODE_CORNER_RADIUS over NODE_HEIGHT), a gap between them,
+  // and room for the text inside like a node's label padding.
+  const barH = bodyPx * 1.9 * lineSpacing;
+  const barGap = bodyPx * 0.35;
+  const rowLH = barH + barGap;
+  const barRadius = barH * (NODE_CORNER_RADIUS / NODE_HEIGHT);
+  const barPad = Math.max(barRadius * 0.9, bodyPx * 0.6);
+  const indent = bodyPx * 1.3;
 
-  const layout = { view, pad, gap, titlePx, titleLH, bodyPx, bodyLH, rowLH, cornerRadius };
+  const layout = { view, pad, gap, titlePx, titleLH, bodyPx, bodyLH, rowLH, barH, barGap, barRadius, barPad, indent, cornerRadius };
   let height;
   if (view === 'image') {
     const frame = pad * 0.5;
