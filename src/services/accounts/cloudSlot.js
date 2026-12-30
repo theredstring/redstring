@@ -543,6 +543,11 @@ export const isClosedBySignOut = (universe) => !!cloudOf(universe)?.closed;
 export async function prepareSignOut(backend) {
   const before = ownCloudUniverses(backend);
   if (!before.length) return { universes: [], unsent: [] };
+  // The open universe's newest edits may not be saved yet: save them here first, so they're sent too.
+  const active = backend.getActiveUniverse?.();
+  if (active && before.some((u) => u.slug === active.slug) && typeof backend.forceSave === 'function') {
+    try { await backend.forceSave(active.slug, null, { skipGit: true }); } catch { /* counted as unsent below if it didn't go */ }
+  }
   await flushCloudPushes(backend);
   await Promise.all([...inflight.values()].map((p) => p.catch(() => {})));
   const mine = ownCloudUniverses(backend);
@@ -581,7 +586,7 @@ export async function closeCloudUniversesForSignOut(backend, { remove = false } 
   const active = backend.getActiveUniverse?.();
   if (active && closedSlugs.has(active.slug)) {
     const next = (backend.getAllUniverses?.() || []).find((u) => !closedSlugs.has(u.slug) && !isClosedBySignOut(u) && cloudOwnership(u) !== 'other');
-    if (next) await backend.switchActiveUniverse(next.slug, { saveCurrent: false });
+    if (next) await backend.switchActiveUniverse(next.slug);
     else await backend.createUniverse('Untitled Universe');
   }
   return { removed: [], closed: [...closedSlugs] };

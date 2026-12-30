@@ -118,7 +118,10 @@ cat <<EOF
     "Cancel" tests a cancelled sign-in.
 
   Redstring Cloud slot: open a universe's Storage in the left panel and
-  press Add to Redstring Cloud. It then saves there as you work.
+  press Save here. Source of Truth makes the cloud its primary, and the
+  History button lists earlier versions to restore or open as a copy.
+  Signing out asks whether to keep or remove your cloud universes here.
+  Ada and Bob can't see or save each other's cloud universes.
 
   To link: sign in with Google, then press Link next to GitHub in
   Sign-in methods. A GitHub test person who already has their own account
@@ -130,8 +133,19 @@ cat <<EOF
 
   What the server holds right now (accounts, plans, usage):
     (cd "${CLOUD_DIR}" && npm run inspect:e2e)
-  Run the hourly cleanup the hosted server does:
-    curl "${SERVER_URL}/__scheduled?cron=17+*+*+*+*"
+  Run the hourly cleanup the hosted server does (it sends due notices and
+  deletes read-only universes whose time is up):
+    curl -X POST "${SERVER_URL}/__fake/sweep"
+  A downgrade: with Cloud and three universes, Cancel plan in the test
+  portal. Settings › Account then asks which universe keeps Cloud.
+  Move the server's clock forward 183 days (any number of days works):
+    curl -X POST "${SERVER_URL}/__fake/clock" -H 'Content-Type: application/json' -d '{"advance_ms": 15811200000}'
+  Back to now:
+    curl -X POST "${SERVER_URL}/__fake/clock" -H 'Content-Type: application/json' -d '{"reset": true}'
+  Emails the server would have sent (nothing is really sent):
+    curl "${SERVER_URL}/__fake/outbox"
+  Make email fail, to see that nothing is deleted then (and "ok" to undo):
+    curl -X POST "${SERVER_URL}/__fake/email" -H 'Content-Type: application/json' -d '{"mode": "down"}'
 
 EOF
 fi
