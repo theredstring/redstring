@@ -120,18 +120,19 @@ export default function CloudSlot({ universe, theme, isSlim = false, isVerySlim 
     await openCloudUniverse(universeBackend, cloud.slug, `${universe.name || cloud.slug} (cloud copy)`, { asCopy: true });
   });
 
-  const status = ownerStop ? (owner === 'other' ? 'other-account' : 'owner-unknown') : (live?.status || 'idle');
+  const closedHere = enabled && !!cloud?.closed && owner !== 'mine';
+  const status = ownerStop ? (owner === 'other' ? 'other-account' : 'owner-unknown') : closedHere ? 'closed' : (live?.status || 'idle');
   const description = !enabled
     ? (signedIn ? 'Not saving here yet. One press keeps a copy in your cloud as you work.' : 'Sign in to keep this universe in your Redstring Cloud.')
-    : !ownerStop && status === 'idle' && cloud.lastSaved
+    : !ownerStop && !closedHere && status === 'idle' && cloud.lastSaved
       ? `Saving here. Last saved ${new Date(cloud.lastSaved).toLocaleString()}.`
-      : describeCloudStatus(ownerStop ? { status } : (live || { status: 'idle' }));
+      : describeCloudStatus(ownerStop || closedHere ? { status } : (live || { status: 'idle' }));
   const openAccount = () => window.dispatchEvent(new CustomEvent('openSettingsModal', { detail: { section: 'account' } }));
 
   return (
     <div
       data-cloud-slot={universe.slug}
-      data-cloud-slot-state={ownerStop ? status : enabled ? (primary ? 'primary' : 'on') : signedIn ? 'ready' : 'signed-out'}
+      data-cloud-slot-state={ownerStop || closedHere ? status : enabled ? (primary ? 'primary' : 'on') : signedIn ? 'ready' : 'signed-out'}
       style={{ padding: 8, backgroundColor: theme.canvas.bg, borderRadius: 6, border: `2px solid ${enabled && primary ? theme.canvas.brand : theme.canvas.border}`, display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '100%', overflow: 'hidden' }}
     >
       <div style={layout.headerStyle}>

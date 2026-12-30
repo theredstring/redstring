@@ -202,8 +202,14 @@ async function request(path, { method = 'GET', body, auth = true, headers = {}, 
   }
   if (res.status === 401 && auth) {
     // The session ended on the server (signed out elsewhere, expired, revoked).
+    // Nothing on this device is closed or removed: work goes on here, and its
+    // cloud universes save again once the same account signs back in.
+    const hadAccount = !!useAccountStore.getState().me;
     await writeToken(null);
-    useAccountStore.setState({ status: 'signed-out', me: null });
+    useAccountStore.setState({
+      status: 'signed-out', me: null,
+      ...(hadAccount ? { notice: { type: 'info', text: 'Your Redstring sign-in ended. Your work stays on this device and saves to the cloud again once you sign back in.' } } : {})
+    });
     throw new AccountError('signed_out', 401);
   }
   if (!res.ok) {

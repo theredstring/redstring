@@ -13,7 +13,8 @@ import { PROVIDER_NAMES, FALLBACK_PLANS, planSummary, planExtra, planTitle } fro
 import { formatBytes, formatLimit } from '../../utils/formatBytes.js';
 import useGraphStore from '../../store/graphStore.js';
 import universeBackend from '../../services/universeBackend.js';
-import { attachCloud, pushCloudNow, openCloudUniverse } from '../../services/accounts/cloudSlot.js';
+import { askConfirm, hasAppDialogHost } from '../shared/appDialogs.js';
+import { attachCloud, pushCloudNow, openCloudUniverse, prepareSignOut, closeCloudUniversesForSignOut } from '../../services/accounts/cloudSlot.js';
 
 /**
  * Settings → Account: the Redstring account on this device, if any.
@@ -27,6 +28,45 @@ import { attachCloud, pushCloudNow, openCloudUniverse } from '../../services/acc
 const button = (label, onClick, { disabled = false, active = false } = {}) => (
   <SettingsButton label={label} active={active} disabled={disabled} onClick={onClick} />
 );
+
+/**
+ * Signing out on purpose asks what happens to this account's cloud universes
+ * on this device: keep them here, closed until you sign back in, or remove
+ * them from this device (their cloud copies stay). Nothing is asked when there
+ * are none. Closing the question without choosing keeps you signed in.
+ */
+export async function signOutHere({ everywhere = false, backend = universeBackend } = {}) {
+  const { universes, unsent } = await prepareSignOut(backend);
+  // With nowhere to ask (no dialog host), keep: it's the choice that loses nothing.
+  if (universes.length && !hasAppDialogHost()) {
+    await closeCloudUniversesForSignOut(backend, { remove: false });
+  } else if (universes.length) {
+    const count = universes.length === 1 ? `“${universes[0].name}”` : `${universes.length} universes`;
+    const keep = await askConfirm({
+      title: 'Keep your cloud universes on this device?',
+      message: `${count} saved in Redstring Cloud ${universes.length === 1 ? 'is' : 'are'} on this device. Kept, ${universes.length === 1 ? 'it closes and opens' : 'they close and open'} again when you sign back in. Removed, ${universes.length === 1 ? 'its copy here is' : 'their copies here are'} deleted and the cloud copies stay.`,
+      confirmLabel: 'Keep on this device',
+      cancelLabel: 'Remove from this device',
+      dismissed: null
+    });
+    if (keep === null) return { cancelled: true };
+    if (keep === false) {
+      const lost = unsent.length
+        ? ` ${unsent.map((u) => `“${u.name}”`).join(', ')} ${unsent.length === 1 ? 'has' : 'have'} changes that haven't reached the cloud, and those are lost.`
+        : '';
+      const sure = await askConfirm({
+        title: `Remove ${count} from this device?`,
+        message: `The copies in Redstring Cloud stay, and a linked local file stays where it is.${lost}`,
+        confirmLabel: 'Remove and sign out',
+        variant: 'danger'
+      });
+      if (sure !== true) return { cancelled: true };
+    }
+    await closeCloudUniversesForSignOut(backend, { remove: keep === false });
+  }
+  await signOut({ everywhere });
+  return { signedOut: true };
+}
 
 const errorText = (error) => {
   switch (error?.code) {
@@ -275,8 +315,8 @@ const AccountSection = () => {
       </SettingsSection>
 
       <SettingsSection title="Signing out">
-        <ActionRow title="Sign out" description="On this device only." actionLabel="Sign out" busy={busy === 'signout'} onClick={() => run('signout', () => signOut())} />
-        <ActionRow title="Sign out everywhere" description="Ends every session, on every device." actionLabel="Sign out all" confirmLabel="Sure?" busy={busy === 'signout-all'} onClick={() => run('signout-all', () => signOut({ everywhere: true }))} />
+        <ActionRow title="Sign out" description="On this device only." actionLabel="Sign out" busy={busy === 'signout'} onClick={() => run('signout', () => signOutHere())} />
+        <ActionRow title="Sign out everywhere" description="Ends every session, on every device." actionLabel="Sign out all" confirmLabel="Sure?" busy={busy === 'signout-all'} onClick={() => run('signout-all', () => signOutHere({ everywhere: true }))} />
         <ActionRow
           title="Delete account"
           description="Deletes your account and every universe in Redstring Cloud, and cancels any plan. Universes on this device or in Git aren't touched."

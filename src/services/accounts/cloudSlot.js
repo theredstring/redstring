@@ -438,6 +438,74 @@ export async function openCloudUniverse(backend, cloudSlug, name, { asCopy = fal
   return { slug };
 }
 
+// ---------------------------------------------------------------------------
+// Signing out on purpose
+// ---------------------------------------------------------------------------
+
+/**
+ * The signed-in account's universes that live in its cloud (Cloud is their
+ * primary), on this device. These are what signing out closes or removes.
+ */
+export function ownCloudUniverses(backend, accountId = currentAccountId()) {
+  if (!accountId) return [];
+  return (backend.getAllUniverses?.() || []).filter((u) => isCloudPrimary(u) && cloudOf(u)?.accountId === accountId);
+}
+
+/** A universe closed by signing out: it opens again once its account signs back in. */
+export const isClosedBySignOut = (universe) => !!cloudOf(universe)?.closed;
+
+/**
+ * Before a deliberate sign-out: send what's waiting, then say which of this
+ * account's cloud universes still hold edits the cloud doesn't have.
+ * @returns {Promise<{ universes: Array<{slug, name}>, unsent: Array<{slug, name}> }>}
+ */
+export async function prepareSignOut(backend) {
+  const before = ownCloudUniverses(backend);
+  if (!before.length) return { universes: [], unsent: [] };
+  await flushCloudPushes(backend);
+  await Promise.all([...inflight.values()].map((p) => p.catch(() => {})));
+  const mine = ownCloudUniverses(backend);
+  const pick = (u) => ({ slug: u.slug, name: u.name || u.slug });
+  return { universes: mine.map(pick), unsent: mine.filter((u) => cloudOf(u)?.dirty).map(pick) };
+}
+
+/**
+ * Close (keep) or remove this account's cloud universes on this device, for a
+ * deliberate sign-out. Call before the session ends.
+ *
+ *  - keep: each stays on this device, marked closed. It doesn't open for
+ *    anyone until its own account signs in here again.
+ *  - remove: each is removed from this device (its browser copy and its place
+ *    in the list). The cloud copy stays. A linked local file stays on disk.
+ *
+ * The active universe never stays open on a closed one: another universe on
+ * this device opens instead, or a new blank one.
+ */
+export async function closeCloudUniversesForSignOut(backend, { remove = false } = {}) {
+  const me = currentAccountId();
+  const mine = ownCloudUniverses(backend, me);
+  for (const u of mine) {
+    const queued = pending.get(u.slug);
+    if (queued) { clearTimeout(queued.timer); pending.delete(u.slug); }
+  }
+  if (remove) {
+    for (const u of mine) await backend.deleteUniverse(u.slug);
+    return { removed: mine.map((u) => u.slug), closed: [] };
+  }
+  for (const u of mine) {
+    await backend.updateUniverse(u.slug, { cloud: { ...cloudOf(u), closed: true } }, { silent: true });
+    setStatus(u.slug, 'closed', null);
+  }
+  const closedSlugs = new Set(mine.map((u) => u.slug));
+  const active = backend.getActiveUniverse?.();
+  if (active && closedSlugs.has(active.slug)) {
+    const next = (backend.getAllUniverses?.() || []).find((u) => !closedSlugs.has(u.slug) && !isClosedBySignOut(u) && cloudOwnership(u) !== 'other');
+    if (next) await backend.switchActiveUniverse(next.slug, { saveCurrent: false });
+    else await backend.createUniverse('Untitled Universe');
+  }
+  return { removed: [], closed: [...closedSlugs] };
+}
+
 /** Plain words for the slot's statuses and errors. */
 export function describeCloudStatus({ status, error } = {}) {
   switch (status) {
@@ -446,6 +514,7 @@ export function describeCloudStatus({ status, error } = {}) {
     case 'offline': return "Couldn't reach Redstring Cloud. It will try again on the next save.";
     case 'signed-out': return 'Sign in to Redstring Cloud to keep saving here.';
     case 'conflict': return 'The cloud copy changed on another device. Choose which to keep.';
+    case 'closed': return 'Closed when you signed out. Sign in again to open it.';
     case 'other-account': return 'Saved in another Redstring account. Sign in as that account to save or open it here.';
     case 'owner-unknown': return 'Linked before Redstring recorded whose cloud it is. Saving is paused until the account that saved it signs in, or turn it off and save it here again.';
     case 'error':
